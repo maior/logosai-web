@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
 import { motion, AnimatePresence } from 'framer-motion';
 import * as d3 from 'd3';
@@ -27,7 +27,7 @@ type Section = 'overview' | 'agents' | 'services' | 'pipeline' | 'links';
 
 interface PipelineEvent { type: string; data: Record<string, unknown>; timestamp: number; }
 
-const NAV_ITEMS: { id: Section; label: string; icon: JSX.Element }[] = [
+const NAV_ITEMS: { id: Section; label: string; icon: ReactNode }[] = [
   {
     id: 'overview', label: 'Overview',
     icon: <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-4 0a1 1 0 01-1-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 01-1 1" /></svg>,
