@@ -104,6 +104,64 @@ export function SimpleStreamingIndicator({ state }: SimpleStreamingIndicatorProp
     }
   }, [state.agents]);
 
+  // GoalProgress tracking — integrated into log stream
+  const lastGoalRef = useRef<string>('');
+  useEffect(() => {
+    if (!state.goalProgress) return;
+    const gp = state.goalProgress;
+    const addLog = (msg: string) => setLogs(prev => [...prev.slice(-20), msg]);
+
+    // Plan created
+    if (gp.totalGoals > 0 && gp.completedGoals === 0 && lastGoalRef.current !== 'created') {
+      addLog(`🧠 Plan: ${gp.totalGoals} goals`);
+      gp.goals.forEach((g: any) => {
+        addLog(`  ⬜ ${g.title}`);
+      });
+      lastGoalRef.current = 'created';
+    }
+
+    // Goal updates
+    gp.goals.forEach((g: any) => {
+      const key = `${g.id}_${g.status}`;
+      if (key === lastGoalRef.current) return;
+      if (g.status === 'running') {
+        addLog(`  🔄 ${g.title}...`);
+        lastGoalRef.current = key;
+      } else if (g.status === 'completed') {
+        addLog(`  ✅ ${g.title}`);
+        lastGoalRef.current = key;
+      } else if (g.status === 'failed') {
+        addLog(`  ❌ ${g.title}`);
+        lastGoalRef.current = key;
+      }
+    });
+
+    // Plan completed
+    if (!gp.isActive && gp.completedGoals > 0 && lastGoalRef.current !== 'done') {
+      addLog(`📊 Plan completed (${gp.progress})`);
+      lastGoalRef.current = 'done';
+    }
+  }, [state.goalProgress]);
+
+  // SSE Bidirectional V2 — Interaction tracking
+  const lastInteractionRef = useRef<string>('');
+  useEffect(() => {
+    if (!state.pendingInteraction) return;
+    const pi = state.pendingInteraction;
+    if (pi.requestId === lastInteractionRef.current) return;
+    lastInteractionRef.current = pi.requestId;
+
+    const addLog = (msg: string) => setLogs(prev => [...prev.slice(-20), msg]);
+    const typeLabel = {
+      confirm: '🔐 Confirmation required',
+      select: '📋 Select an option',
+      checkbox: '☑️ Select options',
+      form: '✏️ Input required',
+    }[pi.type] || '❓ Interaction required';
+    const stepInfo = pi.totalSteps > 1 ? ` (step ${pi.step}/${pi.totalSteps})` : '';
+    addLog(`${typeLabel}${stepInfo}: ${pi.question}`);
+  }, [state.pendingInteraction]);
+
   // Auto-scroll to bottom
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -115,16 +173,16 @@ export function SimpleStreamingIndicator({ state }: SimpleStreamingIndicatorProp
   return (
     <div className="font-mono text-sm leading-relaxed">
       {/* Log stream */}
-      <div className="space-y-0.5 text-slate-500">
+      <div className="space-y-0.5 text-ink-mute">
         {logs.map((log, idx) => (
           <div
             key={idx}
             className={cn(
               'transition-opacity duration-300',
-              log.startsWith('🧠') && 'text-purple-400/80',
-              log.startsWith('✓') && 'text-slate-400',
-              log.startsWith('✗') && 'text-red-400/80',
-              idx === logs.length - 1 && !log.startsWith('🧠') && 'text-slate-300'
+              log.startsWith('🧠') && 'text-accent-ink/80',
+              log.startsWith('✓') && 'text-ink-dim',
+              log.startsWith('✗') && 'text-crit-ink/80',
+              idx === logs.length - 1 && !log.startsWith('🧠') && 'text-ink-2'
             )}
           >
             {log}
@@ -134,9 +192,9 @@ export function SimpleStreamingIndicator({ state }: SimpleStreamingIndicatorProp
 
       {/* Current action with animated dots */}
       {isProcessing && (
-        <div className="text-slate-300 mt-1">
-          <span className="text-purple-400/70">›</span> {currentMessage}
-          <span className="text-slate-500">{dots}</span>
+        <div className="text-ink-2 mt-1">
+          <span className="text-accent-ink/70">›</span> {currentMessage}
+          <span className="text-ink-mute">{dots}</span>
         </div>
       )}
 

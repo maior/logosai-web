@@ -1,19 +1,27 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { X, Download, Search } from 'lucide-react';
 import { KnowledgeGraphData } from '@/utils/streaming';
 import { cn } from '@/utils/cn';
 import { motion, AnimatePresence } from 'framer-motion';
 import { KnowledgeGraphViewer, NEO4J_COLORS, getNodeColor } from './KnowledgeGraphViewer';
+import { FlowGraph, FlowInput } from './run/FlowGraph';
+import { GraphStats } from './run/GraphStats';
 
 interface KnowledgeGraphPopupProps {
   data: KnowledgeGraphData | null;
   isOpen: boolean;
   onClose: () => void;
+  /** 이 그래프가 붙은 답의 실행 기록. 있으면 그래프 아래에 실행 흐름을 그린다. */
+  flow?: FlowInput | null;
 }
 
-export function KnowledgeGraphPopup({ data, isOpen, onClose }: KnowledgeGraphPopupProps) {
+export function KnowledgeGraphPopup({ data, isOpen, onClose, flow }: KnowledgeGraphPopupProps) {
+  // 위 그래프와 아래 실행 흐름이 같은 선택을 본다
+  const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const handleNodeClick = useCallback((node: { id: string }) => setSelectedNode(node.id), []);
+  useEffect(() => { setSelectedNode(null); }, [data]);
   const [viewMode, setViewMode] = useState<'graph' | 'nodes' | 'edges' | 'stats'>('graph');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -120,11 +128,15 @@ export function KnowledgeGraphPopup({ data, isOpen, onClose }: KnowledgeGraphPop
             <div className="flex-1 flex overflow-hidden">
               {/* Graph View — delegated to KnowledgeGraphViewer */}
               {viewMode === 'graph' && (
-                <div className="flex-1">
+                <div className="flex-1 min-w-0 overflow-y-auto">
                   <KnowledgeGraphViewer
                     data={data}
                     className="w-full h-full"
+                    onNodeClick={handleNodeClick}
+                    selectedNodeId={selectedNode}
                   />
+                  {/* 그래프 아래: 실행 흐름 */}
+                  {flow && <FlowGraph flow={flow} graph={data} selectedNodeId={selectedNode} onSelectNode={setSelectedNode} />}
                 </div>
               )}
 
@@ -193,80 +205,8 @@ export function KnowledgeGraphPopup({ data, isOpen, onClose }: KnowledgeGraphPop
               )}
 
               {/* Stats View */}
-              {viewMode === 'stats' && (
-                <div className="flex-1 overflow-y-auto p-6">
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                    <div className="bg-gradient-to-br from-blue-500/20 to-blue-600/20 border border-blue-500/30 rounded-lg p-4">
-                      <div className="text-3xl font-bold text-blue-400">{data.nodes.length}</div>
-                      <div className="text-sm text-slate-400">Nodes</div>
-                    </div>
-                    <div className="bg-gradient-to-br from-purple-500/20 to-purple-600/20 border border-purple-500/30 rounded-lg p-4">
-                      <div className="text-3xl font-bold text-purple-400">{data.edges.length}</div>
-                      <div className="text-sm text-slate-400">Relationships</div>
-                    </div>
-                    <div className="bg-gradient-to-br from-green-500/20 to-green-600/20 border border-green-500/30 rounded-lg p-4">
-                      <div className="text-3xl font-bold text-green-400">
-                        {new Set(data.nodes.map(n => n.type)).size}
-                      </div>
-                      <div className="text-sm text-slate-400">Node Types</div>
-                    </div>
-                    <div className="bg-gradient-to-br from-orange-500/20 to-orange-600/20 border border-orange-500/30 rounded-lg p-4">
-                      <div className="text-3xl font-bold text-orange-400">
-                        {new Set(data.edges.map(e => e.type)).size}
-                      </div>
-                      <div className="text-sm text-slate-400">Edge Types</div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div className="bg-slate-800/50 rounded-lg p-6 border border-slate-700/50">
-                      <h3 className="text-lg font-semibold text-slate-200 mb-4">Node Distribution</h3>
-                      <div className="space-y-3">
-                        {Object.entries(
-                          data.nodes.reduce((acc, n) => {
-                            acc[n.type] = (acc[n.type] || 0) + 1;
-                            return acc;
-                          }, {} as Record<string, number>)
-                        ).sort(([,a], [,b]) => b - a).map(([type, count]) => (
-                          <div key={type} className="flex items-center gap-3">
-                            <span className="text-slate-400 w-24 truncate">{type}</span>
-                            <div className="flex-1 bg-slate-700 rounded-full h-2">
-                              <div
-                                className="bg-blue-500 h-2 rounded-full"
-                                style={{ width: `${(count / data.nodes.length) * 100}%` }}
-                              />
-                            </div>
-                            <span className="text-slate-400 text-sm w-12 text-right">{count}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-800/50 rounded-lg p-6 border border-slate-700/50">
-                      <h3 className="text-lg font-semibold text-slate-200 mb-4">Edge Distribution</h3>
-                      <div className="space-y-3">
-                        {Object.entries(
-                          data.edges.reduce((acc, e) => {
-                            acc[e.type] = (acc[e.type] || 0) + 1;
-                            return acc;
-                          }, {} as Record<string, number>)
-                        ).sort(([,a], [,b]) => b - a).map(([type, count]) => (
-                          <div key={type} className="flex items-center gap-3">
-                            <span className="text-slate-400 w-24 truncate">{type}</span>
-                            <div className="flex-1 bg-slate-700 rounded-full h-2">
-                              <div
-                                className="bg-purple-500 h-2 rounded-full"
-                                style={{ width: `${(count / data.edges.length) * 100}%` }}
-                              />
-                            </div>
-                            <span className="text-slate-400 text-sm w-12 text-right">{count}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
+              {/* Stats — 이 답이 어떻게 만들어졌는지를 숫자로 */}
+              {viewMode === 'stats' && <GraphStats data={data} flow={flow} />}
             </div>
           </motion.div>
         </>

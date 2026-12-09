@@ -1,6 +1,7 @@
 /**
  * logos_api 클라이언트
  */
+import { authHeaders } from '@/utils/authHeaders.mjs';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8090';
 const API_VERSION = process.env.NEXT_PUBLIC_API_VERSION || 'v1';
@@ -42,12 +43,9 @@ export const tokenManager = {
  * Supports both JWT token and email-based authentication for OAuth users.
  */
 export function getHeaders(): HeadersInit {
-  const token = tokenManager.getToken();
-  const email = tokenManager.getEmail();
   return {
     'Content-Type': 'application/json',
-    ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-    ...(email ? { 'X-User-Email': email } : {}),
+    ...authHeaders(tokenManager.getToken(), tokenManager.getEmail()),
   };
 }
 
@@ -107,6 +105,19 @@ export async function createSession(title?: string): Promise<any> {
 }
 
 /**
+ * 세션 제목 바꾸기
+ */
+export async function renameSession(sessionId: string, title: string): Promise<any> {
+  const response = await fetch(`${API_BASE}/sessions/${sessionId}`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify({ title }),
+  });
+  if (!response.ok) throw new Error('Failed to rename session');
+  return response.json();
+}
+
+/**
  * 파일 업로드 (RAG 자동 저장)
  */
 export interface UploadedFile {
@@ -129,8 +140,6 @@ export async function uploadFileForRAG(
   projectName?: string,
   autoProcess: boolean = true
 ): Promise<UploadResponse> {
-  const token = tokenManager.getToken();
-
   const formData = new FormData();
   formData.append('file', file);
   formData.append('project_id', projectId);
@@ -141,10 +150,8 @@ export async function uploadFileForRAG(
 
   const response = await fetch(`${API_BASE}/documents/upload`, {
     method: 'POST',
-    headers: {
-      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-      // Note: Don't set Content-Type for FormData - browser sets it with boundary
-    },
+    // 토큰(JWT) 또는 이메일(OAuth) 이중 인증. Content-Type 은 넣지 않음(FormData boundary).
+    headers: authHeaders(tokenManager.getToken(), tokenManager.getEmail()),
     body: formData,
   });
 

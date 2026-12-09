@@ -18,7 +18,7 @@ const SUPPORTED_EXTENSIONS = ['.pdf', '.txt', '.md', '.docx', '.csv', '.json'];
 
 const FILE_TYPE_CONFIG: Record<string, { icon: string; color: string; label: string }> = {
   pdf: { icon: '📄', color: 'from-red-500/20 to-red-600/10 border-red-500/30', label: 'PDF' },
-  txt: { icon: '📝', color: 'from-slate-500/20 to-slate-600/10 border-slate-500/30', label: 'Text' },
+  txt: { icon: '📝', color: 'from-ink-mute/20 to-raised-2/10 border-ink-mute/30', label: 'Text' },
   md: { icon: '📑', color: 'from-blue-500/20 to-blue-600/10 border-blue-500/30', label: 'Markdown' },
   docx: { icon: '📃', color: 'from-blue-500/20 to-blue-600/10 border-blue-500/30', label: 'Word' },
   csv: { icon: '📊', color: 'from-green-500/20 to-green-600/10 border-green-500/30', label: 'CSV' },
@@ -35,8 +35,12 @@ interface UploadingFile {
 }
 
 interface ChatInputProps {
+  // 전송(첨부 있으면 요약·분석 라우팅). files = 대기 첨부 원본 File 객체.
   onSend: (message: string, files?: File[]) => void;
-  onFileUpload?: (file: File) => Promise<{ success: boolean; fileId?: string; error?: string }>;
+  // 지식베이스 추가(RAG 인덱싱). 성공 시 true → 칩 비움.
+  onAddToKnowledge?: (files: File[]) => Promise<boolean>;
+  // 생성 중단. 주어지면 스트리밍 중(isLoading)에 전송 버튼 자리에 중단 버튼이 보인다.
+  onStop?: () => void;
   isLoading?: boolean;
   placeholder?: string;
   className?: string;
@@ -44,7 +48,8 @@ interface ChatInputProps {
 
 export function ChatInput({
   onSend,
-  onFileUpload,
+  onAddToKnowledge,
+  onStop,
   isLoading = false,
   placeholder = 'Type your message...',
   className,
@@ -53,18 +58,18 @@ export function ChatInput({
   const [isDragging, setIsDragging] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState<UploadingFile[]>([]);
   const [showUploadHint, setShowUploadHint] = useState(false);
+  const [isAddingKnowledge, setIsAddingKnowledge] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragCounterRef = useRef(0);
 
   const handleSubmit = () => {
-    if ((!message.trim() && uploadingFiles.length === 0) || isLoading) return;
+    if ((!message.trim() && uploadingFiles.length === 0) || isLoading || isAddingKnowledge) return;
 
-    const successFiles = uploadingFiles
-      .filter(f => f.status === 'success')
-      .map(f => f.file);
+    // 대기 첨부 원본 File 을 그대로 전달 → ChatView 가 요약·분석용으로 업로드(auto_process=false).
+    const pendingFiles = uploadingFiles.map(f => f.file);
 
-    onSend(message.trim(), successFiles.length > 0 ? successFiles : undefined);
+    onSend(message.trim(), pendingFiles.length > 0 ? pendingFiles : undefined);
     setMessage('');
     setUploadingFiles([]);
     if (textareaRef.current) {
@@ -97,49 +102,26 @@ export function ChatInput({
     return FILE_TYPE_CONFIG[ext] || FILE_TYPE_CONFIG.default;
   };
 
-  const handleFiles = async (files: FileList | File[]) => {
-    const fileArray = Array.from(files);
-    const validFiles = fileArray.filter(isValidFile);
+  // 드롭/선택 = 대기 첨부로만 보관(즉시 업로드 X). 실제 업로드는 전송 시점에
+  // 의도(요약 vs RAG)에 따라 결정 — 무조건 RAG 하던 동작을 대체.
+  const handleFiles = (files: FileList | File[]) => {
+    const validFiles = Array.from(files).filter(isValidFile);
+    if (validFiles.length === 0) return;
+    setUploadingFiles(prev => [
+      ...prev,
+      ...validFiles.map(file => ({ file, status: 'pending' as const, progress: 0 })),
+    ]);
+  };
 
-    if (validFiles.length === 0) {
-      return;
-    }
-
-    const newUploadingFiles: UploadingFile[] = validFiles.map(file => ({
-      file,
-      status: 'pending' as const,
-      progress: 0,
-    }));
-
-    setUploadingFiles(prev => [...prev, ...newUploadingFiles]);
-
-    for (const file of validFiles) {
-      setUploadingFiles(prev =>
-        prev.map(f => f.file === file ? { ...f, status: 'uploading' as const, progress: 30 } : f)
-      );
-
-      if (onFileUpload) {
-        try {
-          const result = await onFileUpload(file);
-          setUploadingFiles(prev =>
-            prev.map(f =>
-              f.file === file
-                ? { ...f, status: result.success ? 'success' : 'error', progress: 100, fileId: result.fileId, error: result.error }
-                : f
-            )
-          );
-        } catch (error) {
-          setUploadingFiles(prev =>
-            prev.map(f =>
-              f.file === file ? { ...f, status: 'error', progress: 0, error: (error as Error).message } : f
-            )
-          );
-        }
-      } else {
-        setUploadingFiles(prev =>
-          prev.map(f => f.file === file ? { ...f, status: 'success', progress: 100 } : f)
-        );
-      }
+  // 지식베이스 추가(RAG) — 채팅 전송 없이 영속 인덱싱. 성공 시 칩 비움.
+  const handleAddKnowledge = async () => {
+    if (!onAddToKnowledge || uploadingFiles.length === 0 || isAddingKnowledge) return;
+    setIsAddingKnowledge(true);
+    try {
+      const ok = await onAddToKnowledge(uploadingFiles.map(f => f.file));
+      if (ok) setUploadingFiles([]);
+    } finally {
+      setIsAddingKnowledge(false);
     }
   };
 
@@ -200,8 +182,8 @@ export function ChatInput({
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   };
 
-  const hasContent = message.trim().length > 0 || uploadingFiles.some(f => f.status === 'success');
-  const hasUploadingFiles = uploadingFiles.some(f => f.status === 'uploading');
+  const hasContent = message.trim().length > 0 || uploadingFiles.length > 0;
+  const hasUploadingFiles = isAddingKnowledge;  // RAG 추가 중 입력/전송 잠금 (이전: 즉시 업로드 중)
 
   return (
     <div
@@ -222,14 +204,14 @@ export function ChatInput({
           >
             {/* Animated gradient border */}
             <div className="absolute inset-0 bg-gradient-to-r from-purple-500 via-pink-500 to-purple-500 animate-gradient-x opacity-80" />
-            <div className="absolute inset-[2px] bg-slate-900/95 rounded-2xl backdrop-blur-xl flex items-center justify-center">
+            <div className="absolute inset-[2px] bg-surface/95 rounded-2xl backdrop-blur-xl flex items-center justify-center">
               <div className="text-center">
                 <motion.div
                   animate={{ y: [0, -8, 0] }}
                   transition={{ duration: 1.5, repeat: Infinity }}
                   className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 border border-purple-500/30 flex items-center justify-center"
                 >
-                  <svg className="w-8 h-8 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg className="w-8 h-8 text-accent-ink" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
                           d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
                   </svg>
@@ -237,7 +219,7 @@ export function ChatInput({
                 <p className="text-lg font-medium bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
                   Drop files here
                 </p>
-                <p className="text-sm text-slate-500 mt-1">
+                <p className="text-sm text-ink-mute mt-1">
                   PDF, TXT, MD, DOCX, CSV, JSON
                 </p>
               </div>
@@ -280,32 +262,32 @@ export function ChatInput({
                     uploadFile.status === 'success' && 'from-emerald-500/20 to-emerald-600/10',
                     uploadFile.status === 'error' && 'from-red-500/20 to-red-600/10',
                     uploadFile.status === 'uploading' && 'from-blue-500/20 to-blue-600/10',
-                    uploadFile.status === 'pending' && 'from-slate-500/20 to-slate-600/10'
+                    uploadFile.status === 'pending' && 'from-ink-mute/20 to-raised-2/10'
                   )}>
                     {fileConfig.icon}
                   </div>
 
                   {/* File Info */}
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-slate-200 truncate">
+                    <p className="text-sm font-medium text-ink truncate">
                       {uploadFile.file.name}
                     </p>
                     <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-ink-mute">
                         {formatFileSize(uploadFile.file.size)}
                       </span>
-                      <span className="text-slate-700">•</span>
+                      <span className="text-ink-ghost">•</span>
                       <span className={cn(
                         'text-xs font-medium',
-                        uploadFile.status === 'success' && 'text-emerald-400',
-                        uploadFile.status === 'error' && 'text-red-400',
-                        uploadFile.status === 'uploading' && 'text-blue-400',
-                        uploadFile.status === 'pending' && 'text-slate-500'
+                        uploadFile.status === 'success' && 'text-good-ink',
+                        uploadFile.status === 'error' && 'text-crit-ink',
+                        uploadFile.status === 'uploading' && 'text-info-ink',
+                        uploadFile.status === 'pending' && 'text-ink-mute'
                       )}>
                         {uploadFile.status === 'uploading' && 'Indexing for RAG...'}
                         {uploadFile.status === 'success' && 'Ready'}
                         {uploadFile.status === 'error' && (uploadFile.error || 'Failed')}
-                        {uploadFile.status === 'pending' && 'Waiting...'}
+                        {uploadFile.status === 'pending' && '전송 시 요약·분석'}
                       </span>
                     </div>
                   </div>
@@ -316,7 +298,7 @@ export function ChatInput({
                       <div className="relative w-5 h-5">
                         <svg className="w-5 h-5 animate-spin" viewBox="0 0 24 24">
                           <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" fill="none" />
-                          <path className="text-blue-400" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"
+                          <path className="text-info-ink" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"
                                 d="M12 2a10 10 0 0 1 10 10" />
                         </svg>
                       </div>
@@ -327,14 +309,14 @@ export function ChatInput({
                         animate={{ scale: 1 }}
                         className="w-5 h-5 rounded-full bg-emerald-500/20 flex items-center justify-center"
                       >
-                        <svg className="w-3 h-3 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg className="w-3 h-3 text-good-ink" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
                         </svg>
                       </motion.div>
                     )}
                     {uploadFile.status === 'error' && (
                       <div className="w-5 h-5 rounded-full bg-red-500/20 flex items-center justify-center">
-                        <svg className="w-3 h-3 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg className="w-3 h-3 text-crit-ink" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M6 18L18 6M6 6l12 12" />
                         </svg>
                       </div>
@@ -343,9 +325,9 @@ export function ChatInput({
                     {/* Remove Button */}
                     <button
                       onClick={() => removeFile(index)}
-                      className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg hover:bg-slate-700/50 transition-all duration-200"
+                      className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg hover:bg-raised/50 transition-all duration-200"
                     >
-                      <svg className="w-4 h-4 text-slate-500 hover:text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <svg className="w-4 h-4 text-ink-mute hover:text-ink-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                       </svg>
                     </button>
@@ -354,7 +336,7 @@ export function ChatInput({
                   {/* Progress Bar */}
                   {uploadFile.status === 'uploading' && (
                     <motion.div
-                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-slate-800 rounded-b-xl overflow-hidden"
+                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-panel rounded-b-xl overflow-hidden"
                     >
                       <motion.div
                         className="h-full bg-gradient-to-r from-blue-500 to-purple-500"
@@ -371,6 +353,24 @@ export function ChatInput({
         )}
       </AnimatePresence>
 
+      {/* 첨부 처리 선택 — ⏎ 전송 = 요약·분석 / 버튼 = 지식베이스(RAG) (인라인 선택) */}
+      {uploadingFiles.length > 0 && (
+        <div className="flex items-center gap-2 mb-3 px-1 flex-wrap">
+          <span className="text-[11px] text-ink-mute">첨부 {uploadingFiles.length}개 —</span>
+          <span className="text-[11px] text-ink-dim">⏎ 전송 시 <span className="text-accent-ink">요약·분석</span></span>
+          <span className="text-ink-ghost">·</span>
+          {onAddToKnowledge && (
+            <button
+              onClick={handleAddKnowledge}
+              disabled={isAddingKnowledge}
+              className="text-[11px] px-2.5 py-1 rounded-lg border border-line/60 text-ink-2 hover:bg-raised/40 hover:text-ink-strong transition-colors disabled:opacity-50 flex items-center gap-1"
+            >
+              {isAddingKnowledge ? '추가 중…' : '🧠 지식베이스에 추가 (RAG)'}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Hidden File Input */}
       <input
         ref={fileInputRef}
@@ -384,8 +384,8 @@ export function ChatInput({
       {/* Unified Input Container - Industry Standard Design */}
       <div className={cn(
         'relative flex items-end',
-        'bg-slate-800/60 rounded-2xl',
-        'border border-slate-700/50',
+        'bg-panel/60 rounded-2xl',
+        'border border-line/50',
         'focus-within:border-purple-500/50 focus-within:ring-1 focus-within:ring-purple-500/20',
         'transition-all duration-200'
       )}>
@@ -400,13 +400,13 @@ export function ChatInput({
               'group relative w-11 h-11 m-1.5 rounded-xl',
               'flex items-center justify-center',
               'transition-all duration-200 ease-out',
-              'hover:bg-slate-700/50',
+              'hover:bg-raised/50',
               'active:scale-95',
               'disabled:opacity-50 disabled:cursor-not-allowed'
             )}
           >
             <svg
-              className="w-5 h-5 text-slate-400 group-hover:text-purple-400 transition-colors duration-200"
+              className="w-5 h-5 text-ink-dim group-hover:text-accent-ink transition-colors duration-200"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -427,12 +427,12 @@ export function ChatInput({
                 initial={{ opacity: 0, y: 8, scale: 0.95 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700/50 shadow-xl whitespace-nowrap z-50"
+                className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 rounded-lg bg-panel border border-line/50 shadow-xl whitespace-nowrap z-50"
               >
-                <div className="text-xs font-medium text-slate-200">Upload for RAG</div>
-                <div className="text-[10px] text-slate-500 mt-0.5">PDF, TXT, MD, DOCX, CSV, JSON</div>
+                <div className="text-xs font-medium text-ink">파일 첨부</div>
+                <div className="text-[10px] text-ink-mute mt-0.5">전송=요약·분석 / RAG 선택 가능</div>
                 <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px">
-                  <div className="border-4 border-transparent border-t-slate-800" />
+                  <div className="border-4 border-transparent border-t-line-soft" />
                 </div>
               </motion.div>
             )}
@@ -451,14 +451,32 @@ export function ChatInput({
           className={cn(
             'flex-1 min-h-[44px] max-h-[200px] py-3.5 px-1',
             'bg-transparent',
-            'text-slate-200 text-[15px] leading-relaxed',
-            'placeholder-slate-500 resize-none',
+            'text-ink text-[15px] leading-relaxed',
+            'placeholder-ink-mute resize-none',
             'focus:outline-none',
             'disabled:opacity-50 disabled:cursor-not-allowed'
           )}
         />
 
-        {/* Send Button - Inside Right */}
+        {/* Stop Button - 스트리밍 중에는 전송 버튼 자리를 차지한다 */}
+        {isLoading && onStop ? (
+        <button
+          type="button"
+          onClick={onStop}
+          aria-label="생성 중단"
+          title="생성 중단"
+          className={cn(
+            'relative w-10 h-10 m-1.5 rounded-xl overflow-hidden flex-shrink-0',
+            'flex items-center justify-center',
+            'transition-all duration-200 ease-out',
+            'bg-raised/60 hover:bg-raised-2/70 active:scale-95'
+          )}
+        >
+          <svg className="w-4 h-4 text-ink-strong" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="2" />
+          </svg>
+        </button>
+        ) : (
         <button
           onClick={handleSubmit}
           disabled={!hasContent || isLoading || hasUploadingFiles}
@@ -480,7 +498,7 @@ export function ChatInput({
             <svg
               className={cn(
                 'w-5 h-5 transition-all duration-200',
-                hasContent && !hasUploadingFiles ? 'text-white' : 'text-slate-500'
+                hasContent && !hasUploadingFiles ? 'text-white' : 'text-ink-mute'
               )}
               fill="none"
               stroke="currentColor"
@@ -491,16 +509,17 @@ export function ChatInput({
             </svg>
           )}
         </button>
+        )}
       </div>
 
       {/* Keyboard Hints - Minimal */}
-      <div className="flex items-center justify-center gap-4 mt-2.5 text-[11px] text-slate-600">
+      <div className="flex items-center justify-center gap-4 mt-2.5 text-[11px] text-ink-faint">
         <span className="flex items-center gap-1">
-          <kbd className="px-1 py-0.5 rounded bg-slate-800/50 text-slate-500 font-mono text-[10px]">↵</kbd>
+          <kbd className="px-1 py-0.5 rounded bg-panel/50 text-ink-mute font-mono text-[10px]">↵</kbd>
           send
         </span>
         <span className="flex items-center gap-1">
-          <kbd className="px-1 py-0.5 rounded bg-slate-800/50 text-slate-500 font-mono text-[10px]">⇧↵</kbd>
+          <kbd className="px-1 py-0.5 rounded bg-panel/50 text-ink-mute font-mono text-[10px]">⇧↵</kbd>
           new line
         </span>
       </div>

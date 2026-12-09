@@ -1,8 +1,18 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { GoogleIcon } from './GoogleIcon';
+import { Graph3D } from './Graph3D';
+import { HERO, RUN, MISS, STAGES, ASKS, FOUNDATIONS, ROSTER, CLOSING, MODELS, RUN_NOTES } from './content.mjs';
+
+/**
+ * 랜딩 — 3D 그래프가 무대다. 스크롤하면 그래프가 요청 하나의 일생을 보여 준다
+ * (계획 → 검사 → 묻기 → 실행 → 채점). 글은 그 위에 유리판으로 얹는다.
+ *
+ * 문구는 content.mjs 에서 온다. 시연은 지어낸 것이 아니라 녹화된 실제 실행이다.
+ * 이 화면은 어두운 한 가지 모습만 갖는다(테마를 따르지 않는다) — 3D 장면이 어두운 바탕을 전제한다.
+ */
 
 interface LandingPageProps {
   onSignIn: () => void;
@@ -10,640 +20,381 @@ interface LandingPageProps {
   isCheckingConnection: boolean;
 }
 
-// Animated product demo — shows the multi-agent pipeline in action
-function AgentDemo() {
-  const [step, setStep] = useState(0);
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+const STORY = STAGES.map((s) => s.id);
+const GLASS = 'rounded-2xl border border-white/[0.08] bg-slate-950/55 backdrop-blur-md shadow-[0_1px_0_0_rgba(255,255,255,0.04)_inset]';
+const EYEBROW = 'text-[11px] font-mono uppercase tracking-[0.18em] text-indigo-300/80';
+const WRAP = 'max-w-6xl mx-auto px-6 md:px-10';
+const RISE = { initial: { opacity: 0, y: 18 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true, margin: '-80px' } as const, transition: { duration: 0.5 } };
 
+// 녹화된 실행의 시간표: 같은 단계의 에이전트는 함께 시작하고, 다음 단계는 앞 단계가 끝난 뒤 시작한다.
+const TIMELINE = (() => {
+  const stageEnd: Record<number, number> = {};
+  const rows = RUN.steps.map((s) => {
+    const start = Object.entries(stageEnd).filter(([st]) => Number(st) < s.stage).reduce((m, [, end]) => Math.max(m, end), 0);
+    stageEnd[s.stage] = Math.max(stageEnd[s.stage] || 0, start + s.ms);
+    return { ...s, start };
+  });
+  return { rows, total: Math.max(...Object.values(stageEnd)) };
+})();
+
+/** 지금 화면 가운데에 걸친 절의 장면 이름. */
+function useActiveScene() {
+  const [scene, setScene] = useState('hero');
   useEffect(() => {
-    const timers = [
-      setTimeout(() => setStep(1), 800),
-      setTimeout(() => setStep(2), 2000),
-      setTimeout(() => setStep(3), 3400),
-      setTimeout(() => setStep(4), 5000),
-      setTimeout(() => setStep(0), 8000),
-    ];
-    const loop = setInterval(() => {
-      setStep(0);
-      timers.push(
-        setTimeout(() => setStep(1), 800),
-        setTimeout(() => setStep(2), 2000),
-        setTimeout(() => setStep(3), 3400),
-        setTimeout(() => setStep(4), 5000),
-      );
-    }, 8000);
-    return () => {
-      timers.forEach(clearTimeout);
-      clearInterval(loop);
-    };
+    const seen = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) if (e.isIntersecting) setScene((e.target as HTMLElement).dataset.scene || 'hero');
+      },
+      { rootMargin: '-48% 0px -48% 0px' },      // 화면 한가운데의 얇은 띠를 지나는 절만 센다
+    );
+    document.querySelectorAll('[data-scene]').forEach((el) => seen.observe(el));
+    return () => seen.disconnect();
   }, []);
+  return scene;
+}
 
+/** 녹화된 실행을 읽고 있는 단계까지 보여 주는 판. upTo: 0 계획 … 4 채점. */
+function RunPanel({ upTo }: { upTo: number }) {
+  const row = (i: number) => `transition-all duration-500 ${upTo >= i ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1 pointer-events-none'}`;
+  const label = (i: number) => `text-[10px] font-mono uppercase tracking-[0.16em] ${upTo === i ? 'text-sky-300' : 'text-slate-500'}`;
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/90 overflow-hidden shadow-2xl shadow-black/40">
-      {/* Window chrome */}
-      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-800/80 bg-slate-900">
-        <div className="w-2 h-2 rounded-full bg-slate-700" />
-        <div className="w-2 h-2 rounded-full bg-slate-700" />
-        <div className="w-2 h-2 rounded-full bg-slate-700" />
-        <span className="ml-2 text-[11px] text-slate-600 font-mono">LogosAI</span>
+    <div className={`${GLASS} overflow-hidden`}>
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/[0.06]">
+        <span className="text-[11px] text-slate-400 font-mono">Recorded run · {RUN.recordedOn}</span>
+        <span className="text-[11px] text-slate-500 font-mono">not a mock-up</span>
       </div>
+      <div className="p-4 space-y-3.5">
+        <div>
+          <p className="text-[13px] text-slate-100">{RUN.query}</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">{RUN.gloss}</p>
+        </div>
 
-      <div className="p-5 space-y-4 min-h-[280px]">
-        {/* User query */}
-        <div className="flex justify-end">
-          <div className="bg-slate-800 rounded-2xl rounded-br-sm px-4 py-2.5">
-            <p className="text-[13px] text-slate-200">
-              Analyze Korea semiconductor export trends and forecast Q3 outlook
-            </p>
+        <div className={row(0)}>
+          <p className={label(0)}>Plan</p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {RUN.plan.map((stage, i) => (
+              <span key={i} className="inline-flex items-center gap-1.5">
+                {i > 0 && <span className="text-slate-600 text-xs">→</span>}
+                <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-white/[0.08] bg-white/[0.03] text-[11px] text-slate-200 font-mono">
+                  {stage.agents.join(' + ')}
+                  {stage.agents.length > 1 && <span className="text-sky-300/90">parallel</span>}
+                </span>
+              </span>
+            ))}
           </div>
         </div>
 
-        {/* Step 1: Agent selection */}
-        {step >= 1 && (
-          <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-2"
-          >
-            <p className="text-[11px] text-slate-600 font-mono">Ontology selected 3 agents</p>
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { name: 'internet', color: 'text-sky-400 bg-sky-500/10 border-sky-500/20' },
-                { name: 'analysis', color: 'text-violet-400 bg-violet-500/10 border-violet-500/20' },
-                { name: 'llm_search', color: 'text-amber-400 bg-amber-500/10 border-amber-500/20' },
-              ].map((a) => (
-                <span
-                  key={a.name}
-                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] ${a.color}`}
-                >
-                  <span className="w-1 h-1 rounded-full bg-current" />
-                  {a.name}
-                </span>
-              ))}
-            </div>
-          </motion.div>
-        )}
+        <div className={row(1)}>
+          <p className={label(1)}>Check</p>
+          <p className="mt-1 text-[12px] text-slate-300">{RUN_NOTES.check}</p>
+        </div>
 
-        {/* Step 2: Parallel execution */}
-        {step >= 2 && (
-          <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-1.5"
-          >
-            {[
-              { name: 'internet_agent', time: '3.2s', done: step >= 3 },
-              { name: 'analysis_agent', time: '2.8s', done: step >= 3 },
-              { name: 'llm_search_agent', time: '1.9s', done: step >= 3 },
-            ].map((a) => (
-              <div key={a.name} className="flex items-center gap-2">
-                <div className={`w-1.5 h-1.5 rounded-full ${a.done ? 'bg-emerald-400' : 'bg-sky-400 animate-pulse'}`} />
-                <span className="text-[11px] text-slate-500 font-mono w-32">{a.name}</span>
-                {a.done ? (
-                  <span className="text-[10px] text-emerald-400/70 font-mono">{a.time}</span>
-                ) : (
-                  <div className="flex-1 h-1 bg-slate-800 rounded-full overflow-hidden max-w-20">
-                    <motion.div
-                      className="h-full bg-sky-500/40 rounded-full"
-                      initial={{ width: '10%' }}
-                      animate={{ width: '85%' }}
-                      transition={{ duration: 1.2 }}
-                    />
-                  </div>
-                )}
+        <div className={row(2)}>
+          <p className={label(2)}>Ask</p>
+          <p className="mt-1 text-[12px] text-slate-400">{RUN_NOTES.ask}</p>
+        </div>
+
+        <div className={row(3)}>
+          <p className={label(3)}>Run</p>
+          <div className="mt-1.5 space-y-1.5">
+            {TIMELINE.rows.map((s, i) => (
+              <div key={i} className="grid grid-cols-[9.5rem_1fr_2.5rem] items-center gap-2 text-[11px] font-mono">
+                <span className="text-slate-300 truncate">{s.agent} <span className="text-slate-500">{s.note}</span></span>
+                <span className="relative h-1.5 rounded-full bg-white/[0.05]">
+                  <span className="absolute inset-y-0 rounded-full bg-sky-400/80"
+                    style={{ left: `${(s.start / TIMELINE.total) * 100}%`, width: `${(s.ms / TIMELINE.total) * 100}%` }} />
+                </span>
+                <span className="text-slate-400 tabular-nums text-right">{seconds(s.ms)}</span>
               </div>
             ))}
-          </motion.div>
-        )}
+          </div>
+        </div>
 
-        {/* Step 3: Result */}
-        {step >= 4 && (
-          <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="border-t border-slate-800/60 pt-3 space-y-1.5"
-          >
-            <p className="text-[13px] text-slate-200 leading-relaxed">
-              Korea&apos;s semiconductor exports reached <span className="text-white font-medium">$13.2B in June 2024</span>, up 51% YoY.
-            </p>
-            <p className="text-[12px] text-slate-400 leading-relaxed">
-              Memory chip demand recovery + AI server investment driving growth.
-              Q3 forecast: $14.5-15.8B range based on DRAM spot prices...
-            </p>
-            <div className="flex items-center gap-3 pt-1 text-[10px] text-slate-600 font-mono">
-              <span>3 agents</span>
-              <span>·</span>
-              <span>4.1s total</span>
-              <span>·</span>
-              <span>12 sources</span>
-            </div>
-          </motion.div>
-        )}
+        <div className={row(4)}>
+          <p className={label(4)}>Grade</p>
+          <p className="mt-1 text-[13px] text-slate-100 leading-relaxed">{RUN.answer}</p>
+          <p className="text-[11px] text-slate-500 leading-relaxed">{RUN.answerGloss}</p>
+          <div className="mt-2 flex items-center gap-2 rounded-lg border border-emerald-400/25 bg-emerald-400/[0.07] px-3 py-2">
+            <span className="text-emerald-300 text-xs">✓</span>
+            <span className="text-[12px] text-emerald-200">Graded against the request: pass</span>
+            <span className="ml-auto text-[11px] text-emerald-300/80 font-mono tabular-nums">score {RUN.verdict.score.toFixed(1)}</span>
+          </div>
+        </div>
       </div>
     </div>
   );
 }
 
-const FADE_UP = {
-  initial: { opacity: 0, y: 20 },
-  whileInView: { opacity: 1, y: 0 },
-  viewport: { once: true, margin: '-60px' } as const,
-};
-
-export function LandingPage({
-  onSignIn,
-  isConnected,
-  isCheckingConnection,
-}: LandingPageProps) {
+/** 통과하지 못한 답 — 녹화된 실제 판정. */
+function MissCard() {
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-300">
-      <div className="fixed inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,rgba(120,119,198,0.06),transparent)] pointer-events-none" />
+    <div className="space-y-3">
+      <div>
+        <p className="text-[13px] text-slate-100">{MISS.query}</p>
+        <p className="text-[11px] text-slate-500 mt-0.5">{MISS.gloss}</p>
+      </div>
+      <div className="flex items-center gap-2 text-[11px] font-mono">
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+        <span className="text-slate-300">{MISS.agent}</span>
+        <span className="text-slate-500">ran without error</span>
+      </div>
+      <div className="rounded-lg border border-amber-400/30 bg-amber-400/[0.07] px-3 py-2.5 space-y-1.5">
+        <div className="flex items-center gap-2">
+          <span className="text-amber-300 text-xs">!</span>
+          <span className="text-[12px] text-amber-200">Graded against the request: did not pass</span>
+          <span className="ml-auto text-[11px] text-amber-300/90 font-mono tabular-nums">score {MISS.verdict.score.toFixed(1)}</span>
+        </div>
+        <p className="text-[12px] text-slate-200 leading-relaxed">{MISS.verdict.reason}</p>
+        <p className="text-[11px] text-slate-500 leading-relaxed">{MISS.verdict.reasonGloss}</p>
+      </div>
+    </div>
+  );
+}
 
-      <div className="relative">
-        {/* Nav */}
-        <nav className="flex items-center justify-between px-6 md:px-12 lg:px-20 py-5">
-          <span className="text-lg font-semibold text-slate-200 tracking-tight">
-            LogosAI
-          </span>
-          <div className="flex items-center gap-6">
-            <a href="/architecture" className="text-sm text-slate-500 hover:text-slate-300 transition-colors hidden sm:block">
-              Architecture
-            </a>
-            <a href="#use-cases" className="text-sm text-slate-500 hover:text-slate-300 transition-colors hidden sm:block">
-              Use Cases
-            </a>
-            <a href="#technology" className="text-sm text-slate-500 hover:text-slate-300 transition-colors hidden sm:block">
-              Technology
-            </a>
-            <button
-              onClick={onSignIn}
-              className="text-sm text-slate-400 hover:text-white transition-colors"
-            >
-              Sign in
-            </button>
-          </div>
+export function LandingPage({ onSignIn, isConnected, isCheckingConnection }: LandingPageProps) {
+  const scene = useActiveScene();
+  const storyAt = STORY.indexOf(scene);
+  // 이야기 절 밖에서는(휴대폰에서 판이 아래에 따로 놓일 때 포함) 실행 전체를 보여 준다
+  const upTo = storyAt >= 0 ? storyAt : scene === 'hero' ? -1 : STORY.length - 1;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-300 selection:bg-indigo-400/30">
+      <Graph3D scene={scene} className="fixed inset-0 w-full h-full" />
+      <div className="fixed inset-0 pointer-events-none bg-[radial-gradient(ellipse_90%_55%_at_50%_-10%,rgba(99,102,241,0.14),transparent)]" />
+
+      {/* 떠 있는 내비게이션 */}
+      <header className="fixed top-4 inset-x-0 z-40 flex justify-center px-4">
+        <nav className={`${GLASS} !rounded-full flex items-center gap-1 pl-5 pr-1.5 py-1.5`}>
+          <span className="text-sm font-semibold text-white tracking-tight mr-3">LogosAI</span>
+          {[['#request', 'How it works'], ['#proof', 'Foundations'], ['#asks', 'What to ask'], ['/docs', 'Docs']].map(([href, text]) => (
+            <a key={href} href={href} className="hidden sm:block px-3 py-1.5 text-[13px] text-slate-400 hover:text-white transition-colors rounded-full">{text}</a>
+          ))}
+          <button onClick={onSignIn} className="ml-2 px-4 py-1.5 text-[13px] font-medium text-slate-900 bg-white hover:bg-slate-200 rounded-full transition-colors">
+            Sign in
+          </button>
         </nav>
+      </header>
 
-        {/* ─── HERO ─── */}
-        <section className="px-6 md:px-12 lg:px-20 pt-16 sm:pt-20 md:pt-28 pb-20">
-          <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
-            <div>
-              <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5 }}
-                className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-slate-800 bg-slate-900/50 mb-6"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span className="text-xs text-slate-400">47 agents online</span>
+      <main className="relative">
+        {/* ─── 첫 화면: 왼쪽에 글, 오른쪽은 그래프에 내준다 ─── */}
+        <section data-scene="hero" className="relative min-h-[92vh] flex items-center pt-28 pb-16 bg-[linear-gradient(90deg,rgba(2,6,23,0.88),rgba(2,6,23,0.5)_48%,transparent_72%)]">
+          <div className={`${WRAP} w-full`}>
+            <div className="max-w-2xl">
+              <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
+                className="inline-flex items-center gap-2 mb-7">
+                <span className={`w-1.5 h-1.5 rounded-full ${isCheckingConnection ? 'bg-yellow-400' : isConnected ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                <span className={EYEBROW}>{isCheckingConnection ? 'Connecting' : isConnected ? HERO.badge : 'Server offline'}</span>
               </motion.div>
 
-              <motion.h1
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5, delay: 0.05 }}
-                className="text-4xl sm:text-5xl md:text-[3.5rem] font-bold text-white leading-[1.08] tracking-tight"
-              >
-                One question.
-                <br />
-                <span className="text-slate-400">
-                  A team of AI agents.
-                </span>
+              <motion.h1 initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.05 }}
+                className="font-semibold text-white leading-[0.98] tracking-[-0.035em] text-[clamp(2.6rem,6.4vw,5.25rem)] [text-wrap:balance]">
+                {HERO.title}
+                <span className="block mt-2 text-slate-500">{HERO.titleDim}</span>
               </motion.h1>
 
-              <motion.p
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5, delay: 0.1 }}
-                className="mt-6 text-base sm:text-lg text-slate-400 max-w-lg leading-relaxed"
-              >
-                LogosAI deploys specialized agents — research, analysis, code,
-                writing, scheduling — that{' '}
-                <span className="text-slate-200">work in parallel</span> on your
-                query and return one integrated answer.
+              <motion.p initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.12 }}
+                className="mt-7 text-[17px] sm:text-lg text-slate-300 max-w-xl leading-relaxed">
+                {HERO.lead}
               </motion.p>
 
-              <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5, delay: 0.15 }}
-                className="mt-8 flex flex-wrap items-center gap-4"
-              >
-                <button
-                  onClick={onSignIn}
-                  className="flex items-center gap-3 px-6 py-3 bg-white hover:bg-slate-100 text-slate-900 text-sm font-medium rounded-lg transition-colors shadow-lg shadow-white/5"
-                >
+              <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.18 }}
+                className="mt-9 flex flex-wrap items-center gap-4">
+                <button onClick={onSignIn}
+                  className="flex items-center gap-3 px-6 py-3 bg-white hover:bg-slate-200 text-slate-900 text-sm font-medium rounded-full transition-colors">
                   <GoogleIcon className="w-4 h-4" />
-                  <span>Get Started Free</span>
+                  <span>{HERO.cta}</span>
                 </button>
-                <a
-                  href="#use-cases"
-                  className="text-sm text-slate-500 hover:text-slate-300 transition-colors px-2"
-                >
-                  See use cases &darr;
-                </a>
+                <a href="#request" className="text-sm text-slate-300 hover:text-white transition-colors px-2">{HERO.secondary} &darr;</a>
               </motion.div>
 
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.5, delay: 0.3 }}
-                className="mt-8 flex items-center gap-6 text-xs text-slate-600"
-              >
-                <div className="flex items-center gap-2">
-                  <div
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isCheckingConnection
-                        ? 'bg-yellow-500/80'
-                        : isConnected
-                        ? 'bg-emerald-500/80'
-                        : 'bg-red-500/80'
-                    }`}
-                  />
-                  {isCheckingConnection ? 'Connecting...' : isConnected ? 'System online' : 'Offline'}
-                </div>
-                <span className="text-slate-800">|</span>
-                <span>No credit card required</span>
-              </motion.div>
-            </div>
-
-            {/* Animated demo */}
-            <motion.div
-              initial={{ opacity: 0, y: 24 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: 0.2 }}
-              className="w-full max-w-lg lg:justify-self-end"
-            >
-              <AgentDemo />
-            </motion.div>
-          </div>
-        </section>
-
-        {/* ─── PARADIGM SHIFT ─── */}
-        <section className="px-6 md:px-12 lg:px-20 py-20 border-t border-slate-800/50">
-          <div className="max-w-6xl mx-auto">
-            <motion.div {...FADE_UP} transition={{ duration: 0.5 }}>
-              <h2 className="text-2xl sm:text-3xl font-bold text-white mb-4">
-                You ask one AI a question.<br />
-                <span className="text-slate-500">We deploy an entire team.</span>
-              </h2>
-              <p className="text-slate-400 max-w-2xl leading-relaxed mb-12">
-                Traditional AI gives you one model, one perspective, one answer.
-                LogosAI&apos;s ontology engine analyzes your query, selects the right
-                combination of specialized agents, and orchestrates them in parallel —
-                delivering faster, deeper, more comprehensive results.
-              </p>
-            </motion.div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Before */}
-              <motion.div
-                {...FADE_UP}
-                transition={{ duration: 0.4, delay: 0.1 }}
-                className="rounded-lg border border-slate-800/60 p-6"
-              >
-                <p className="text-xs font-mono text-slate-600 uppercase tracking-wider mb-4">Traditional AI</p>
-                <div className="space-y-3">
-                  {[
-                    'Ask ChatGPT for market research',
-                    'Copy result, open another tool for data',
-                    'Search Google for latest numbers',
-                    'Manually combine everything',
-                    'Repeat for each new question',
-                  ].map((s, i) => (
-                    <div key={i} className="flex items-start gap-3">
-                      <span className="text-slate-700 mt-0.5 text-sm">0{i + 1}</span>
-                      <span className="text-sm text-slate-500">{s}</span>
-                    </div>
+              {/* 녹화된 실행 한 줄 — 아래 이야기의 예고 */}
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.6, delay: 0.35 }}
+                className="mt-14 pt-5 border-t border-white/[0.08] max-w-xl">
+                <p className="text-[11px] font-mono text-slate-500 mb-2">Recorded run · {RUN.recordedOn} · {RUN.gloss}</p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] font-mono">
+                  {RUN.steps.map((s, i) => (
+                    <span key={i} className="text-slate-300">{s.agent} <span className="text-slate-500 tabular-nums">{seconds(s.ms)}</span></span>
                   ))}
+                  <span className="text-emerald-300">graded pass · {RUN.verdict.score.toFixed(1)}</span>
                 </div>
-                <p className="mt-5 text-xs text-slate-600 font-mono">~15 minutes per task</p>
               </motion.div>
+            </div>
+            <p className="hidden lg:block mt-16 text-[11px] font-mono text-slate-500">{HERO.scroll}</p>
+          </div>
+        </section>
 
-              {/* After */}
-              <motion.div
-                {...FADE_UP}
-                transition={{ duration: 0.4, delay: 0.2 }}
-                className="rounded-lg border border-indigo-500/20 bg-indigo-500/[0.03] p-6"
-              >
-                <p className="text-xs font-mono text-indigo-400/70 uppercase tracking-wider mb-4">LogosAI Multi-Agent</p>
-                <div className="space-y-3">
-                  {[
-                    { text: 'Ask one question in natural language', highlight: false },
-                    { text: 'Ontology engine selects optimal agents', highlight: true },
-                    { text: 'Agents execute in parallel (3-8 seconds)', highlight: true },
-                    { text: 'Results automatically integrated', highlight: true },
-                    { text: 'One comprehensive answer, multiple sources', highlight: false },
-                  ].map((s, i) => (
-                    <div key={i} className="flex items-start gap-3">
-                      <span className={`mt-0.5 text-sm ${s.highlight ? 'text-indigo-400/60' : 'text-slate-600'}`}>0{i + 1}</span>
-                      <span className={`text-sm ${s.highlight ? 'text-slate-200' : 'text-slate-400'}`}>{s.text}</span>
+        {/* ─── 요청 하나의 일생: 글이 흐르고, 그래프와 판이 따라온다 ─── */}
+        <section id="request" className="relative bg-[linear-gradient(90deg,rgba(2,6,23,0.88),rgba(2,6,23,0.5)_48%,transparent_72%)]">
+          <div className={`${WRAP} grid grid-cols-1 lg:grid-cols-2 gap-x-16`}>
+            <div>
+              <div className="pt-24 pb-6">
+                <p className={EYEBROW}>One request, start to finish</p>
+                <h2 className="mt-4 text-3xl sm:text-[2.6rem] font-semibold text-white tracking-[-0.03em] leading-[1.05] [text-wrap:balance]">
+                  Five things happen between your question and the answer.
+                </h2>
+                <p className="mt-4 text-slate-400 max-w-md leading-relaxed">None of them are hidden. Keep scrolling — the graph on the right is doing each one.</p>
+              </div>
+              <ol>
+                {STAGES.map((stage, i) => (
+                  <li key={stage.id} data-scene={stage.id} className="lg:min-h-[64vh] py-10 lg:py-0 flex items-center">
+                    <div className={`max-w-md transition-opacity duration-500 ${scene === stage.id || storyAt < 0 ? 'opacity-100' : 'lg:opacity-35'}`}>
+                      <p className="text-[11px] font-mono text-indigo-300/80 tabular-nums">{i + 1} / {STAGES.length}</p>
+                      <h3 className="mt-2 text-2xl sm:text-3xl font-semibold text-white tracking-[-0.02em]">{stage.title}</h3>
+                      <p className="mt-3 text-[16px] text-slate-300 leading-relaxed">{stage.body}</p>
+                      <p className="hidden lg:block mt-4 text-[12px] font-mono text-sky-300/80">→ {stage.scene}</p>
                     </div>
-                  ))}
-                </div>
-                <p className="mt-5 text-xs text-indigo-400/50 font-mono">~8 seconds, fully automated</p>
+                  </li>
+                ))}
+              </ol>
+            </div>
+
+            {/* 오른쪽: 그래프는 위에 보이고, 판은 아래에 붙어 따라온다 */}
+            <div className="pb-16 lg:pb-0">
+              <div className="lg:sticky lg:top-0 lg:h-screen flex items-end lg:pb-10">
+                <div className="w-full max-w-md lg:ml-auto"><RunPanel upTo={upTo} /></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ─── 기반: 크기가 다른 칸 ─── */}
+        <section id="proof" data-scene="proof" className="relative py-24 sm:py-32">
+          <div className={WRAP}>
+            <motion.div {...RISE} className="max-w-2xl mb-12">
+              <p className={EYEBROW}>Foundations</p>
+              <h2 className="mt-4 text-3xl sm:text-[2.6rem] font-semibold text-white tracking-[-0.03em] leading-[1.05] [text-wrap:balance]">
+                Built to run where your data already is.
+              </h2>
+              <p className="mt-4 text-slate-400 leading-relaxed">A framework and a runtime, not a hosted chatbot. You install it, choose the model, and keep the records.</p>
+            </motion.div>
+
+            <div className="grid grid-cols-1 md:grid-cols-6 lg:grid-cols-12 gap-4">
+              <motion.div {...RISE} className={`${GLASS} p-6 md:col-span-6 lg:col-span-6 lg:row-span-2 flex flex-col`}>
+                <p className={EYEBROW}>When it falls short</p>
+                <h3 className="mt-3 text-2xl font-semibold text-white tracking-[-0.02em]">A miss looks like a miss.</h3>
+                <p className="mt-3 text-[15px] text-slate-400 leading-relaxed">
+                  A fluent answer and a correct answer are not the same thing. Every final answer is graded against what you
+                  actually asked, and the grade is shown whether it flatters the system or not. This one is real, recorded
+                  the same day as the run above.
+                </p>
+                <div className="mt-6 lg:mt-auto pt-2"><MissCard /></div>
               </motion.div>
+
+              {FOUNDATIONS.map((f, i) => {
+                const wide = f.key === 'model' || f.key === 'record';
+                return (
+                  <motion.div key={f.key} {...RISE} transition={{ duration: 0.5, delay: 0.04 * i }}
+                    className={`${GLASS} p-6 ${wide ? 'md:col-span-6 lg:col-span-6' : 'md:col-span-3 lg:col-span-3'}`}>
+                    <h3 className="text-[15px] font-medium text-white">{f.title}</h3>
+                    <p className="mt-2 text-[13.5px] text-slate-400 leading-relaxed">{f.body}</p>
+
+                    {f.key === 'model' && (
+                      <div className="mt-4 flex flex-wrap gap-1.5">
+                        {MODELS.map((m) => (
+                          <span key={m} className="px-2 py-1 rounded-md border border-white/[0.08] bg-white/[0.03] text-[11px] font-mono text-slate-300">{m}</span>
+                        ))}
+                      </div>
+                    )}
+
+                    {f.key === 'record' && (
+                      <figure className="mt-4">
+                        <div className="space-y-1.5">
+                          {TIMELINE.rows.map((s, k) => (
+                            <div key={k} className="grid grid-cols-[9.5rem_1fr_2.5rem] items-center gap-2 text-[11px] font-mono">
+                              <span className="text-slate-300 truncate">{s.agent}</span>
+                              <span className="relative h-2 rounded-full bg-white/[0.05]">
+                                <span className="absolute inset-y-0 rounded-full bg-indigo-400/80"
+                                  style={{ left: `${(s.start / TIMELINE.total) * 100}%`, width: `${(s.ms / TIMELINE.total) * 100}%` }} />
+                              </span>
+                              <span className="text-slate-400 tabular-nums text-right">{seconds(s.ms)}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <figcaption className="mt-2 text-[11px] text-slate-500">
+                          Step durations from the recorded run: two lookups side by side, then the comparison. {seconds(TIMELINE.total)} of agent work end to end.
+                        </figcaption>
+                      </figure>
+                    )}
+                  </motion.div>
+                );
+              })}
             </div>
           </div>
         </section>
 
-        {/* ─── USE CASES ─── */}
-        <section id="use-cases" className="px-6 md:px-12 lg:px-20 py-20 sm:py-28 border-t border-slate-800/50">
-          <div className="max-w-6xl mx-auto">
-            <motion.div {...FADE_UP} transition={{ duration: 0.5 }}>
-              <p className="text-xs font-mono text-slate-600 uppercase tracking-wider mb-3">
-                Real-world applications
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-bold text-white mb-4">
-                What enterprises build with multi-agent AI
+        {/* ─── 무엇을 물을 수 있나: 카드가 아니라 줄 ─── */}
+        <section id="asks" data-scene="asks" className="relative py-24 sm:py-32">
+          <div className={WRAP}>
+            <motion.div {...RISE} className="max-w-2xl mb-10">
+              <p className={EYEBROW}>What to ask</p>
+              <h2 className="mt-4 text-3xl sm:text-[2.6rem] font-semibold text-white tracking-[-0.03em] leading-[1.05] [text-wrap:balance]">
+                Requests that need more than one kind of work.
               </h2>
-              <p className="text-slate-400 max-w-2xl leading-relaxed mb-14">
-                Every query activates a tailored combination of agents. Here are scenarios
-                where multi-agent collaboration outperforms single-model approaches.
-              </p>
             </motion.div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {[
-                {
-                  title: 'Market Intelligence',
-                  query: '"Analyze Korean EV battery market and top 3 competitors"',
-                  agents: ['internet', 'analysis', 'llm_search'],
-                  result: 'Real-time market data + competitor analysis + trend forecast in one response',
-                },
-                {
-                  title: 'Financial Analysis',
-                  query: '"Calculate ROI for 50M KRW investment in Samsung stock over 5 years"',
-                  agents: ['calculator', 'internet', 'analysis'],
-                  result: 'Historical performance, dividend yield, risk assessment with calculations',
-                },
-                {
-                  title: 'Code Generation',
-                  query: '"Build a REST API with JWT auth, rate limiting, and Swagger docs"',
-                  agents: ['code', 'llm_search'],
-                  result: 'Production-ready code with security best practices and documentation',
-                },
-                {
-                  title: 'Research Synthesis',
-                  query: '"Summarize latest papers on transformer architecture improvements"',
-                  agents: ['internet', 'summarization', 'analysis'],
-                  result: 'Academic papers crawled, summarized, and synthesized with key insights',
-                },
-                {
-                  title: 'Multilingual Operations',
-                  query: '"Translate this board proposal to English, Japanese, and Chinese"',
-                  agents: ['translation', 'writing'],
-                  result: 'Professional translations with cultural adaptation and business tone',
-                },
-                {
-                  title: 'Automated Scheduling',
-                  query: '"Schedule a team meeting next Tuesday with the product review agenda"',
-                  agents: ['scheduler', 'writing'],
-                  result: 'Calendar event created with agenda, participants notified, memo drafted',
-                },
-              ].map((uc, i) => (
-                <motion.div
-                  key={uc.title}
-                  {...FADE_UP}
-                  transition={{ duration: 0.4, delay: i * 0.06 }}
-                  className="rounded-lg border border-slate-800/60 p-5 hover:border-slate-700/60 transition-colors group"
-                >
-                  <h3 className="text-sm font-medium text-slate-200 mb-2">{uc.title}</h3>
-                  <p className="text-xs text-slate-500 font-mono leading-relaxed mb-3">{uc.query}</p>
-                  <div className="flex flex-wrap gap-1 mb-3">
-                    {uc.agents.map((a) => (
-                      <span
-                        key={a}
-                        className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-500 border border-slate-800"
-                      >
-                        {a}
-                      </span>
-                    ))}
+            <motion.div {...RISE} className={`${GLASS} divide-y divide-white/[0.06]`}>
+              {ASKS.map((a) => (
+                <div key={a.title} className="grid grid-cols-1 md:grid-cols-[11rem_1fr_1fr] gap-x-8 gap-y-2 px-6 py-5 hover:bg-white/[0.02] transition-colors">
+                  <h3 className="text-[14px] font-medium text-white">{a.title}</h3>
+                  <div>
+                    <p className="text-[14px] text-slate-200 leading-relaxed">&ldquo;{a.ask}&rdquo;</p>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {a.agents.map((id) => (
+                        <span key={id} className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-white/[0.08] text-slate-400">{id}</span>
+                      ))}
+                    </div>
                   </div>
-                  <p className="text-xs text-slate-400 leading-relaxed">{uc.result}</p>
-                </motion.div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* ─── PIPELINE ─── */}
-        <section className="px-6 md:px-12 lg:px-20 py-20 sm:py-28 border-t border-slate-800/50">
-          <div className="max-w-6xl mx-auto">
-            <motion.div {...FADE_UP} transition={{ duration: 0.5 }}>
-              <p className="text-xs font-mono text-slate-600 uppercase tracking-wider mb-3">
-                Architecture
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-bold text-white mb-14">
-                From question to answer in 4 stages
-              </h2>
-            </motion.div>
-
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-              {[
-                {
-                  num: '01',
-                  title: 'Query Analysis',
-                  body: 'Natural language understanding extracts intent, entities, and complexity. No keyword matching — pure semantic analysis.',
-                  detail: 'LLM-powered',
-                },
-                {
-                  num: '02',
-                  title: 'Agent Selection',
-                  body: 'Ontology engine scores all 47 agents against your query and selects the optimal combination. Agents are never hardcoded.',
-                  detail: 'Ontology-based',
-                },
-                {
-                  num: '03',
-                  title: 'Parallel Execution',
-                  body: 'Selected agents run simultaneously. Real-time SSE streaming shows each agent\'s progress as it works.',
-                  detail: 'Concurrent',
-                },
-                {
-                  num: '04',
-                  title: 'Result Integration',
-                  body: 'Outputs from all agents are semantically merged into a single, coherent response with sources cited.',
-                  detail: 'Multi-source',
-                },
-              ].map((step, i) => (
-                <motion.div
-                  key={step.num}
-                  {...FADE_UP}
-                  transition={{ duration: 0.4, delay: i * 0.08 }}
-                >
-                  <div className="flex items-center gap-3 mb-4">
-                    <span className="text-2xl font-bold text-slate-800 font-mono">{step.num}</span>
-                    {i < 3 && <div className="hidden md:block flex-1 h-px bg-slate-800/60" />}
-                  </div>
-                  <h3 className="text-sm font-medium text-slate-200 mb-2">{step.title}</h3>
-                  <p className="text-sm text-slate-500 leading-relaxed mb-3">{step.body}</p>
-                  <span className="text-[10px] font-mono text-slate-600 uppercase tracking-wider">{step.detail}</span>
-                </motion.div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* ─── TECHNOLOGY ─── */}
-        <section id="technology" className="px-6 md:px-12 lg:px-20 py-20 sm:py-28 border-t border-slate-800/50">
-          <div className="max-w-6xl mx-auto">
-            <motion.div {...FADE_UP} transition={{ duration: 0.5 }}>
-              <p className="text-xs font-mono text-slate-600 uppercase tracking-wider mb-3">
-                Under the hood
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-bold text-white mb-4">
-                Built for complexity, not just conversation
-              </h2>
-              <p className="text-slate-400 max-w-2xl leading-relaxed mb-14">
-                LogosAI isn&apos;t a wrapper around one LLM. It&apos;s a full orchestration
-                system with ontology-based reasoning, parallel execution, and
-                continuous learning.
-              </p>
-            </motion.div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {[
-                {
-                  title: 'Ontology-Based Selection',
-                  body: 'Knowledge graph + LLM scoring selects agents semantically. No hardcoded keyword matching — works across languages and domains.',
-                },
-                {
-                  title: 'Parallel Agent Execution',
-                  body: 'ThreadPoolExecutor runs agents concurrently. 60-70% faster than sequential execution for multi-agent queries.',
-                },
-                {
-                  title: 'Real-Time SSE Streaming',
-                  body: 'Every stage — selection, execution, integration — streams to the UI in real-time. Users see agents working, not just a spinner.',
-                },
-                {
-                  title: 'User Memory System',
-                  body: 'Preferences, facts, and instructions are extracted from conversations and persisted. Context carries across sessions.',
-                },
-                {
-                  title: 'Self-Healing Code Generation',
-                  body: 'FORGE AI generates new agents on demand with 3-stage error correction: rule-based, LLM-based, and pattern-based.',
-                },
-                {
-                  title: 'Knowledge Graph Integration',
-                  body: 'Agent relationships and query patterns are stored in a graph database, enabling intelligent routing that improves over time.',
-                },
-              ].map((tech, i) => (
-                <motion.div
-                  key={tech.title}
-                  {...FADE_UP}
-                  transition={{ duration: 0.4, delay: i * 0.06 }}
-                  className="p-5 rounded-lg border border-slate-800/60"
-                >
-                  <h3 className="text-sm font-medium text-slate-200 mb-2">{tech.title}</h3>
-                  <p className="text-sm text-slate-500 leading-relaxed">{tech.body}</p>
-                </motion.div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* ─── NUMBERS ─── */}
-        <section className="px-6 md:px-12 lg:px-20 py-16 border-t border-slate-800/50">
-          <div className="max-w-6xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-8">
-            {[
-              { value: '47', label: 'Specialized Agents', sub: 'search, analysis, code, scheduling, writing, translation, crawling' },
-              { value: '<8s', label: 'Average Response', sub: 'parallel execution with real-time streaming' },
-              { value: '3-5', label: 'Agents per Query', sub: 'automatically selected by ontology engine' },
-              { value: '95%', label: 'Self-Healing Rate', sub: 'automatic code generation error correction' },
-            ].map((stat, i) => (
-              <motion.div
-                key={stat.label}
-                {...FADE_UP}
-                transition={{ duration: 0.4, delay: i * 0.08 }}
-                className="text-center md:text-left"
-              >
-                <p className="text-3xl sm:text-4xl font-bold text-white mb-1">{stat.value}</p>
-                <p className="text-sm font-medium text-slate-300 mb-1">{stat.label}</p>
-                <p className="text-xs text-slate-600 leading-relaxed">{stat.sub}</p>
-              </motion.div>
-            ))}
-          </div>
-        </section>
-
-        {/* ─── AGENT LIST ─── */}
-        <section className="px-6 md:px-12 lg:px-20 py-20 border-t border-slate-800/50">
-          <div className="max-w-6xl mx-auto">
-            <motion.div {...FADE_UP} transition={{ duration: 0.5 }}>
-              <p className="text-xs font-mono text-slate-600 uppercase tracking-wider mb-3">
-                Agent roster
-              </p>
-              <h2 className="text-xl sm:text-2xl font-bold text-white mb-10">
-                47 agents, each a specialist
-              </h2>
-            </motion.div>
-
-            <motion.div
-              {...FADE_UP}
-              transition={{ duration: 0.5, delay: 0.1 }}
-              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2"
-            >
-              {[
-                'Internet Search', 'Data Analysis', 'Code Generation', 'LLM Search',
-                'Scheduler', 'Translation', 'Writing', 'Summarization',
-                'Calculator', 'Currency Exchange', 'Weather', 'Web Crawler',
-                'Document RAG', 'Memo & Notes', 'Task Classifier', 'PDF Processor',
-                'Email Composer', 'Image Analysis', 'Academic Research', 'News Aggregator',
-                'Legal Analysis', 'Health Advisor', 'Shopping', 'Travel Planner',
-              ].map((name) => (
-                <div
-                  key={name}
-                  className="px-3 py-2 rounded border border-slate-800/40 text-xs text-slate-500 text-center hover:text-slate-300 hover:border-slate-700/60 transition-colors"
-                >
-                  {name}
+                  <p className="text-[13.5px] text-slate-400 leading-relaxed">{a.get}</p>
                 </div>
               ))}
-              <div className="px-3 py-2 rounded border border-dashed border-slate-800/40 text-xs text-slate-600 text-center italic">
-                +23 more
+            </motion.div>
+
+            <motion.div {...RISE} className="mt-12">
+              <p className="text-[13px] text-slate-400 mb-4">Some of the specialists in the reference deployment. The planner picks among them per request; you can add your own.</p>
+              <div className="flex flex-wrap gap-2">
+                {ROSTER.map((r) => (
+                  <span key={r.id} title={r.id}
+                    className="px-3 py-1.5 rounded-full border border-white/[0.08] bg-slate-950/50 backdrop-blur-sm text-[12px] text-slate-300 hover:text-white hover:border-white/20 transition-colors">
+                    {r.name}
+                  </span>
+                ))}
               </div>
             </motion.div>
           </div>
         </section>
 
-        {/* ─── CTA ─── */}
-        <section className="px-6 md:px-12 lg:px-20 py-20 sm:py-28 border-t border-slate-800/50">
-          <div className="max-w-6xl mx-auto text-center">
-            <motion.div {...FADE_UP} transition={{ duration: 0.5 }}>
-              <h2 className="text-3xl sm:text-4xl font-bold text-white mb-4">
-                Stop switching tools.<br />
-                <span className="text-slate-400">Start deploying agents.</span>
+        {/* ─── 맺음: 그래프가 다시 앞으로 나온다 ─── */}
+        <section data-scene="close" className="relative min-h-[80vh] flex items-center py-24">
+          <div className={`${WRAP} w-full text-center`}>
+            <motion.div {...RISE}>
+              <h2 className="font-semibold text-white tracking-[-0.035em] leading-[1] text-[clamp(2.4rem,6vw,4.75rem)]">
+                {CLOSING.title}
+                <span className="block mt-2 text-slate-500">{CLOSING.titleDim}</span>
               </h2>
-              <p className="text-slate-400 mb-8 max-w-lg mx-auto leading-relaxed">
-                Sign in, ask anything, and watch 47 specialized agents collaborate
-                on your answer in real-time.
-              </p>
-              <button
-                onClick={onSignIn}
-                className="inline-flex items-center gap-3 px-8 py-3.5 bg-white hover:bg-slate-100 text-slate-900 text-sm font-medium rounded-lg transition-colors shadow-lg shadow-white/5"
-              >
+              <p className="mt-6 text-slate-300 max-w-lg mx-auto leading-relaxed">{CLOSING.lead}</p>
+              <button onClick={onSignIn}
+                className="mt-9 inline-flex items-center gap-3 px-7 py-3.5 bg-white hover:bg-slate-200 text-slate-900 text-sm font-medium rounded-full transition-colors">
                 <GoogleIcon className="w-4 h-4" />
-                Get Started Free
+                {HERO.cta}
               </button>
-              <p className="mt-4 text-xs text-slate-600">
-                Free to use · No credit card · Google sign-in
-              </p>
             </motion.div>
           </div>
         </section>
 
-        {/* Footer */}
-        <footer className="px-6 md:px-12 lg:px-20 py-8 border-t border-slate-800/40">
-          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+        <footer className="relative border-t border-white/[0.06] bg-slate-950/70 backdrop-blur-sm">
+          <div className={`${WRAP} py-8 flex flex-col sm:flex-row items-center justify-between gap-4`}>
             <div className="flex items-center gap-3">
-              <span className="text-sm font-medium text-slate-500">LogosAI</span>
-              <span className="text-xs text-slate-700">Ontology-Based Multi-Agent AI System</span>
+              <span className="text-sm font-medium text-slate-300">LogosAI</span>
+              <span className="text-xs text-slate-500">Multi-agent framework and runtime</span>
             </div>
-            <div className="flex items-center gap-4 text-xs text-slate-600">
-              <span>SKKU AI Research</span>
-              <span className="text-slate-800">·</span>
-              <span>Built with FastAPI + Next.js</span>
+            <div className="flex items-center gap-5 text-xs text-slate-400">
+              <a href="/architecture" className="hover:text-white transition-colors">Architecture</a>
+              <a href="/docs" className="hover:text-white transition-colors">Docs</a>
             </div>
           </div>
         </footer>
-      </div>
+      </main>
     </div>
   );
 }

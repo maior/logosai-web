@@ -1,0 +1,85 @@
+/**
+ * 전역 색 토큰 — 밝은 테마와 어두운 테마.
+ *
+ * 값은 "세 숫자"(R G B)다. Tailwind 가 투명도를 붙일 수 있게 하려는 것이다 (bg-panel/50).
+ * 어두운 쪽 값은 지금까지 화면이 쓰던 slate 단계 그대로다 — 어두운 화면은 이 파일이 생기기 전과 같아야 한다.
+ *
+ * 세 블록의 토큰 이름은 반드시 같아야 한다(theme.test.mjs 가 본다). 한쪽에만 있으면 그 테마에서 글자가 사라진다.
+ */
+
+:root {
+  /* 표면 — 깊은 곳에서 떠오르는 순서 */
+  --c-sunken: 241 245 249;
+  --c-surface: 248 250 252;
+  --c-panel: 255 255 255;
+  --c-raised: 241 245 249;
+  --c-raised-2: 226 232 240;
+  /* 경계 */
+  --c-line-soft: 226 232 240;
+  --c-line: 203 213 225;
+  --c-line-strong: 148 163 184;
+  /* 글자 — 진한 것부터 */
+  --c-ink-strong: 2 6 23;
+  --c-ink: 15 23 42;
+  --c-ink-2: 30 41 59;
+  --c-ink-dim: 51 65 85;
+  --c-ink-mute: 71 85 105;
+  --c-ink-faint: 100 116 139;   /* 가장 흐린 안내 글도 밝은 바탕에서 4.5:1 을 넘긴다 */
+  --c-ink-ghost: 148 163 184;
+  /* 뜻이 있는 글자색 — 흰 바탕에서 읽히는 단계 */
+  --c-accent-ink: 126 34 206;
+  --c-good-ink: 4 120 87;
+  --c-info-ink: 29 78 216;
+  --c-warn-ink: 180 83 9;
+  --c-crit-ink: 190 18 60;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --c-sunken: 2 6 23;
+    --c-surface: 15 23 42;
+    --c-panel: 30 41 59;
+    --c-raised: 51 65 85;
+    --c-raised-2: 71 85 105;
+    --c-line-soft: 30 41 59;
+    --c-line: 51 65 85;
+    --c-line-strong: 71 85 105;
+    --c-ink-strong: 255 255 255;
+    --c-ink: 226 232 240;
+    --c-ink-2: 203 213 225;
+    --c-ink-dim: 148 163 184;
+    --c-ink-mute: 100 116 139;
+    --c-ink-faint: 71 85 105;
+    --c-ink-ghost: 51 65 85;
+    --c-accent-ink: 192 132 252;
+    --c-good-ink: 52 211 153;
+    --c-info-ink: 96 165 250;
+    --c-warn-ink: 251 191 36;
+    --c-crit-ink: 248 113 113;
+  }
+}
+
+/* .force-dark: 항상 어두운 창(그래프 창) 안에서 토큰을 어두운 값으로 고정한다 */
+.force-dark,
+:root[data-theme="dark"] {
+  --c-sunken: 2 6 23;
+  --c-surface: 15 23 42;
+  --c-panel: 30 41 59;
+  --c-raised: 51 65 85;
+  --c-raised-2: 71 85 105;
+  --c-line-soft: 30 41 59;
+  --c-line: 51 65 85;
+  --c-line-strong: 71 85 105;
+  --c-ink-strong: 255 255 255;
+  --c-ink: 226 232 240;
+  --c-ink-2: 203 213 225;
+  --c-ink-dim: 148 163 184;
+  --c-ink-mute: 100 116 139;
+  --c-ink-faint: 71 85 105;
+  --c-ink-ghost: 51 65 85;
+  --c-accent-ink: 192 132 252;
+  --c-good-ink: 52 211 153;
+  --c-info-ink: 96 165 250;
+  --c-warn-ink: 251 191 36;
+  --c-crit-ink: 248 113 113;
+}

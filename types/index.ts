@@ -36,91 +36,18 @@ export interface MessageListResponse {
   total: number;
 }
 
-// Chat types
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: Date;
-  agentResults?: AgentResult[];
-  metadata?: Record<string, any>;
-  knowledgeGraph?: KnowledgeGraphData | null;
+// Artifact types (에이전트가 생성한 파일)
+export interface Artifact {
+  type: string;           // 'pptx' | 'xlsx' | 'pdf' | 'docx' | 'csv' | 'png' | 'html'
+  file_path: string;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  agent_id?: string;
+  mode?: string;          // 'desktop_native' | 'artifact'
 }
 
-export interface AgentResult {
-  agent_id: string;
-  agent_name: string;
-  result: {
-    title: string;
-    content: string;
-  };
-  execution_time: number;
-  confidence: number;
-}
-
-// Knowledge Graph types
-export interface KnowledgeGraphNode {
-  id: string;
-  label: string;
-  type: string;
-  size: number;
-  color?: string;
-  properties?: Record<string, any>;
-  confidence?: number;
-  x?: number;
-  y?: number;
-}
-
-export interface KnowledgeGraphEdge {
-  id: string;
-  source: string;
-  target: string;
-  label?: string;
-  type: string;
-  weight: number;
-  size: number;
-  color?: string;
-  properties?: Record<string, any>;
-}
-
-export interface KnowledgeGraphData {
-  nodes: KnowledgeGraphNode[];
-  edges: KnowledgeGraphEdge[];
-  metadata?: {
-    totalNodes?: number;
-    totalEdges?: number;
-    categories?: string[];
-    query?: string;
-  };
-}
-
-// Streaming types
-export interface StreamingState {
-  isConnected: boolean;
-  isProcessing: boolean;
-  currentStage: string;
-  progress: number;
-  message: string;
-  agents: AgentInfo[];
-  currentAgent?: string;
-  error?: string;
-  availableAgents?: AgentInfo[];
-  workflowVisualization?: string;
-  totalStages?: number;
-}
-
-export interface AgentInfo {
-  agent_id: string;
-  agent_name: string;
-  purpose: string;
-  order: number;
-  status: 'pending' | 'running' | 'completed' | 'failed';
-  result?: any;
-  execution_time?: number;
-  icon?: string;
-  progressPercent?: number;
-  progressMessage?: string;
-}
+// 채팅 메시지·스트림 상태·그래프 타입은 hooks/useChat.ts 와 utils/streaming.ts 에 한 벌만 둔다.
 
 // Memory types
 export interface Memory {

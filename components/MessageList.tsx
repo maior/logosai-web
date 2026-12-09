@@ -3,7 +3,7 @@
 import { useState, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import rehypeRaw from 'rehype-raw';
+import { markdownRehypePlugins, markdownRemarkRehypeOptions } from '@/utils/markdownSanitize.mjs';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { cn } from '@/utils/cn';
@@ -11,15 +11,23 @@ import { Message } from '@/hooks/useChat';
 import { KnowledgeGraphData, StreamingState } from '@/utils/streaming';
 import { SimpleStreamingIndicator } from './SimpleStreamingIndicator';
 import { parseShoppingData, ShoppingResults } from './ShoppingResults';
+import { parseMapData, MapData } from './MapRenderer';
+import dynamic from 'next/dynamic';
+const MapRenderer = dynamic(() => import('./MapRenderer'), { ssr: false });
+import { FeedbackButtons } from './FeedbackButtons';
+import ArtifactCard from './ArtifactCard';
+import { RunTrace, RunBar, VerdictNote } from './run/RunTrace';
+import { storedParts } from '@/utils/runView.mjs';
 
 interface MessageListProps {
   messages: Message[];
   className?: string;
   onShowKnowledgeGraph?: (data: KnowledgeGraphData) => void;
+  onOpenPanel?: (messageId: string, tab: 'run' | 'verdict') => void;
   streamingState?: StreamingState | null;
 }
 
-export function MessageList({ messages, className, onShowKnowledgeGraph, streamingState }: MessageListProps) {
+export function MessageList({ messages, className, onShowKnowledgeGraph, onOpenPanel, streamingState }: MessageListProps) {
   // Show thinking bubble when streaming is active and the last message is from the user
   // When onMessage fires (assistant message added), last message becomes 'assistant' → bubble disappears
   const showThinking = !!(
@@ -36,6 +44,7 @@ export function MessageList({ messages, className, onShowKnowledgeGraph, streami
           message={message}
           isLast={idx === messages.length - 1 && !showThinking}
           onShowKnowledgeGraph={onShowKnowledgeGraph}
+          onOpenPanel={onOpenPanel}
         />
       ))}
       {showThinking && streamingState && (
@@ -52,19 +61,25 @@ function ThinkingMessage({ streamingState }: { streamingState: StreamingState })
       <div className="max-w-3xl mx-auto">
         <div className="space-y-2">
           {/* Processing label with ping animation */}
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+          <div className="flex items-center gap-2 text-xs text-ink-mute">
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75" />
               <span className="relative inline-flex rounded-full h-2 w-2 bg-purple-500" />
             </span>
             Processing
             {streamingState.memoryCount != null && streamingState.memoryCount > 0 && (
-              <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/20">
+              <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-purple-500/10 text-accent-ink border border-purple-500/20">
                 🧠 {streamingState.memoryCount}
               </span>
             )}
           </div>
-          {/* Streaming logs with accent border */}
+          {/* 계획과 단계 — 쌓이고 남는다 */}
+          {streamingState.parts && streamingState.parts.some((p) => p.kind === 'step' || p.kind === 'plan') && (
+            <div className="rounded-xl border border-line-soft bg-panel/40 px-3.5 py-3">
+              <RunTrace parts={streamingState.parts} />
+            </div>
+          )}
+          {/* 지금 하고 있는 일 한 줄 */}
           <div className="pl-3 border-l-2 border-purple-500/20">
             <SimpleStreamingIndicator state={streamingState} />
           </div>
@@ -77,19 +92,49 @@ function ThinkingMessage({ streamingState }: { streamingState: StreamingState })
 function MessageItem({
   message,
   isLast,
-  onShowKnowledgeGraph
+  onShowKnowledgeGraph,
+  onOpenPanel
 }: {
   message: Message;
   isLast: boolean;
   onShowKnowledgeGraph?: (data: KnowledgeGraphData) => void;
+  onOpenPanel?: (messageId: string, tab: 'run' | 'verdict') => void;
 }) {
   const isUser = message.role === 'user';
-  const [showDetails, setShowDetails] = useState(false);
+  // 스트림으로 받은 답은 조각을 갖고 있고, 다시 읽은 답은 저장된 기록으로 만든다
+  const runParts = useMemo(() => (message.role === 'assistant' ? storedParts(message) : []), [message]);
   const [iframeHeight, setIframeHeight] = useState(400);
   const hasKnowledgeGraph = message.knowledgeGraph && message.knowledgeGraph.nodes?.length > 0;
 
   // Detect shopping data
   const shoppingData = useMemo(() => parseShoppingData(message.content), [message.content]);
+
+  // Detect map data — prefer structured message.mapData (정공법), fallback to content parsing (해킹)
+  const mapData = useMemo(() => {
+    // 1. 정공법: orchestrator → streaming.ts → message.mapData 직접 전달
+    if ((message as any).mapData?.markers?.length > 0 || (message as any).mapData?.route) {
+      return (message as any).mapData as MapData;
+    }
+    // 2. Fallback: <!--MAP_DATA:...--> 마커에서 파싱 (ACP 직접 호출 시)
+    return parseMapData(message.content);
+  }, [message.content, (message as any).mapData]);
+
+  // Detect chart HTML — 우선 message.chartHtml(정공법), 폴백은 본문 내
+  // 완성 HTML 문서 블록 분리 (DB 리로드·ACP 직접 호출 경로 커버).
+  // 차트+markdown 혼합 시 전체가 iframe으로 렌더되어 markdown이 깨지던
+  // all-or-nothing 판정의 수리 (2026-07-18).
+  const chartSplit = useMemo(() => {
+    const explicit = (message as any).chartHtml as string | undefined;
+    const content = typeof message.content === 'string' ? message.content : '';
+    const docRe = /<!DOCTYPE[\s\S]*?<\/html\s*>|<html[\s\S]*?<\/html\s*>/i;
+    const m = content.match(docRe);
+    const html = explicit || (m ? m[0] : null);
+    if (!html) return null;
+    const text = m
+      ? (content.slice(0, m.index) + content.slice((m.index || 0) + m[0].length)).trim()
+      : content.trim();
+    return { html, text };
+  }, [message.content, (message as any).chartHtml]);
 
   // Detect if content is HTML that should be rendered in iframe
   const contentType = useMemo(() => {
@@ -122,10 +167,10 @@ function MessageItem({
         <div className="max-w-3xl mx-auto">
           <div className="flex justify-end">
             <div className="max-w-[85%]">
-              <p className="text-[15px] text-slate-300 leading-relaxed whitespace-pre-wrap text-right">
+              <p className="inline-block rounded-2xl rounded-br-md bg-panel px-4 py-2.5 text-[15px] text-ink leading-relaxed whitespace-pre-wrap text-left">
                 {message.content}
               </p>
-              <p className="text-[11px] text-slate-600 mt-1 text-right">
+              <p className="text-[11px] text-ink-faint mt-1 text-right">
                 {message.timestamp.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
               </p>
             </div>
@@ -143,31 +188,55 @@ function MessageItem({
         <div className="space-y-3">
           {shoppingData ? (
             <ShoppingResults data={shoppingData} />
+          ) : mapData ? (
+            <>
+              <MapRenderer data={mapData} />
+              {/* Render remaining text (answer without MAP_DATA marker) as markdown */}
+              {(() => {
+                const cleanContent = message.content.replace(/<!--MAP_DATA:[\s\S]*?-->/g, '').trim();
+                if (!cleanContent) return null;
+                return (
+                  <div className="prose dark:prose-invert prose-slate max-w-none prose-p:text-ink-2 prose-p:text-[15px] prose-p:my-2 prose-strong:text-ink prose-a:text-accent-ink prose-ul:text-ink-2 prose-li:text-ink-2">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} remarkRehypeOptions={markdownRemarkRehypeOptions} rehypePlugins={markdownRehypePlugins}>{cleanContent}</ReactMarkdown>
+                  </div>
+                );
+              })()}
+            </>
+          ) : chartSplit ? (
+            <>
+              <HtmlContent content={chartSplit.html} iframeHeight={iframeHeight} setIframeHeight={setIframeHeight} />
+              {chartSplit.text && (
+                <div className="prose dark:prose-invert prose-slate max-w-none prose-p:text-ink-2 prose-p:text-[15px] prose-p:my-2 prose-strong:text-ink prose-a:text-accent-ink prose-ul:text-ink-2 prose-li:text-ink-2 prose-headings:text-ink prose-table:text-sm prose-th:text-ink-dim prose-td:text-ink-dim">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} remarkRehypeOptions={markdownRemarkRehypeOptions} rehypePlugins={markdownRehypePlugins}>{chartSplit.text}</ReactMarkdown>
+                </div>
+              )}
+            </>
           ) : contentType === 'html' ? (
             <HtmlContent content={message.content} iframeHeight={iframeHeight} setIframeHeight={setIframeHeight} />
           ) : (
             <div className={cn(
-              "prose prose-invert prose-slate max-w-none",
-              "prose-p:text-slate-300 prose-p:leading-7 prose-p:text-[15px] prose-p:my-2",
-              "prose-headings:text-slate-200 prose-headings:font-medium prose-headings:mt-4 prose-headings:mb-2",
+              "prose dark:prose-invert prose-slate max-w-none",
+              "prose-p:text-ink-2 prose-p:leading-7 prose-p:text-[15px] prose-p:my-2",
+              "prose-headings:text-ink prose-headings:font-medium prose-headings:mt-4 prose-headings:mb-2",
               "prose-h1:text-lg prose-h2:text-base prose-h3:text-sm",
-              "prose-strong:text-slate-200 prose-strong:font-medium",
-              "prose-a:text-purple-400 prose-a:no-underline hover:prose-a:underline",
-              "prose-code:text-purple-300 prose-code:bg-slate-800/50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-sm prose-code:before:content-none prose-code:after:content-none",
+              "prose-strong:text-ink prose-strong:font-medium",
+              "prose-a:text-accent-ink prose-a:no-underline hover:prose-a:underline",
+              "prose-code:text-accent-ink prose-code:bg-panel/50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-sm prose-code:before:content-none prose-code:after:content-none",
               "prose-pre:bg-transparent prose-pre:border-0 prose-pre:p-0 prose-pre:my-3",
-              "prose-ul:text-slate-300 prose-ol:text-slate-300 prose-ul:my-2 prose-ol:my-2",
-              "prose-li:text-slate-300 prose-li:leading-7 prose-li:my-0.5",
-              "prose-blockquote:border-slate-600 prose-blockquote:text-slate-400 prose-blockquote:not-italic",
+              "prose-ul:text-ink-2 prose-ol:text-ink-2 prose-ul:my-2 prose-ol:my-2",
+              "prose-li:text-ink-2 prose-li:leading-7 prose-li:my-0.5",
+              "prose-blockquote:border-line-strong prose-blockquote:text-ink-dim prose-blockquote:not-italic",
               "prose-table:text-sm prose-table:my-3",
-              "prose-th:text-slate-400 prose-th:font-medium prose-th:bg-slate-800/30 prose-th:px-3 prose-th:py-2",
-              "prose-td:text-slate-400 prose-td:px-3 prose-td:py-2 prose-td:border-slate-700/30",
-              "prose-hr:border-slate-700/20 prose-hr:my-3",
+              "prose-th:text-ink-dim prose-th:font-medium prose-th:bg-panel/30 prose-th:px-3 prose-th:py-2",
+              "prose-td:text-ink-dim prose-td:px-3 prose-td:py-2 prose-td:border-line/30",
+              "prose-hr:border-line/20 prose-hr:my-3",
               // Shopping card styling: h4 becomes card header
               "prose-h4:text-sm prose-h4:font-semibold prose-h4:mt-1 prose-h4:mb-1",
             )}>
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
-                rehypePlugins={[rehypeRaw]}
+                remarkRehypeOptions={markdownRemarkRehypeOptions}
+                rehypePlugins={markdownRehypePlugins}
                 components={{
                   a({ href, children }) {
                     return (
@@ -175,7 +244,7 @@ function MessageItem({
                         href={href || '#'}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-purple-400 no-underline hover:underline hover:text-purple-300 transition-colors"
+                        className="text-accent-ink no-underline hover:underline hover:text-accent-ink transition-colors"
                       >
                         {children}
                       </a>
@@ -189,7 +258,7 @@ function MessageItem({
                         alt={alt || ''}
                         loading="lazy"
                         onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                        className="rounded-lg border border-slate-700/30 object-cover w-28 h-28 my-1.5 bg-slate-800/30 hover:scale-105 transition-transform duration-200"
+                        className="rounded-lg border border-line/30 object-cover w-28 h-28 my-1.5 bg-panel/30 hover:scale-105 transition-transform duration-200"
                       />
                     );
                   },
@@ -200,7 +269,7 @@ function MessageItem({
 
                     if (isInline) {
                       return (
-                        <code className="text-purple-300 bg-slate-800/50 px-1.5 py-0.5 rounded text-sm">
+                        <code className="text-accent-ink bg-panel/50 px-1.5 py-0.5 rounded text-sm">
                           {children}
                         </code>
                       );
@@ -219,28 +288,34 @@ function MessageItem({
             </div>
           )}
 
-          {/* Timestamp and agent info */}
-          <div className="flex items-center gap-3 text-[11px] text-slate-600">
+          {/* Artifact cards (generated files) */}
+          {message.artifacts && message.artifacts.length > 0 && (
+            <div className="mt-2 space-y-2">
+              {message.artifacts.map((artifact: any, idx: number) => (
+                <ArtifactCard key={idx} artifact={artifact} />
+              ))}
+            </div>
+          )}
+
+          {/* 통과하지 못한 답의 사유, 그리고 실행 요약 — 누르면 작업 패널 */}
+          <VerdictNote parts={runParts} />
+          <RunBar parts={runParts} metadata={message.metadata} onOpen={(tab) => onOpenPanel?.(message.id, tab)} />
+
+          {/* Timestamp and feedback */}
+          <div className="flex items-center gap-3 text-[11px] text-ink-faint group">
             <span>
               {message.timestamp.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
             </span>
-            {message.agentResults && message.agentResults.length > 0 && (
-              <>
-                <span>•</span>
-                <button
-                  onClick={() => setShowDetails(!showDetails)}
-                  className="hover:text-slate-400 transition-colors"
-                >
-                  {message.agentResults.length} agent{message.agentResults.length > 1 ? 's' : ''} {showDetails ? '▴' : '▾'}
-                </button>
-              </>
-            )}
+            <FeedbackButtons
+              agentId={message.agentResults?.[0]?.agent_id || message.metadata?.agent_name || 'unknown'}
+              query={message.content?.substring(0, 200)}
+            />
             {hasKnowledgeGraph && onShowKnowledgeGraph && (
               <>
                 <span>•</span>
                 <button
                   onClick={() => onShowKnowledgeGraph(message.knowledgeGraph!)}
-                  className="flex items-center gap-1 text-purple-400/70 hover:text-purple-400 transition-colors"
+                  className="flex items-center gap-1 text-accent-ink/70 hover:text-accent-ink transition-colors"
                 >
                   <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <circle cx="12" cy="12" r="3" strokeWidth="2" />
@@ -252,14 +327,6 @@ function MessageItem({
             )}
           </div>
 
-          {/* Agent Details - Minimal */}
-          {showDetails && message.agentResults && (
-            <div className="text-xs text-slate-500 space-y-1 pl-3 border-l border-slate-700/30">
-              {message.agentResults.map((ar, idx) => (
-                <AgentResultLine key={idx} result={ar} />
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -347,7 +414,8 @@ ${content}
           const iframe = e.target as HTMLIFrameElement;
           try {
             const h = iframe.contentDocument?.body.scrollHeight || 300;
-            setIframeHeight(Math.min(h + 20, 600));
+            // 차트 카드(약 800~900px)가 잘리지 않도록 — 600 캡은 인사이트 섹션을 자름
+            setIframeHeight(Math.min(h + 20, 960));
           } catch {
             setIframeHeight(300);
           }
@@ -406,18 +474,18 @@ function CodeBlock({ children, language }: { children: string; language: string 
   return (
     <div className="relative group rounded-lg overflow-hidden my-3">
       {/* Header with language and copy button */}
-      <div className="flex items-center justify-between px-4 py-2 bg-slate-800/80 border-b border-slate-700/50">
-        <span className="text-xs font-medium text-slate-400">{displayLanguage}</span>
+      <div className="flex items-center justify-between px-4 py-2 bg-panel/80 border-b border-line/50">
+        <span className="text-xs font-medium text-ink-dim">{displayLanguage}</span>
         <button
           onClick={handleCopy}
-          className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors"
+          className="flex items-center gap-1.5 text-xs text-ink-dim hover:text-ink transition-colors"
         >
           {copied ? (
             <>
-              <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-4 h-4 text-good-ink" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
               </svg>
-              <span className="text-green-400">Copied!</span>
+              <span className="text-good-ink">Copied!</span>
             </>
           ) : (
             <>
@@ -454,32 +522,3 @@ function CodeBlock({ children, language }: { children: string; language: string 
   );
 }
 
-// Minimal agent result line
-function AgentResultLine({ result }: { result: any }) {
-  const agentName = result.agent_name || result.agent_id || 'Agent';
-  const confidence = Math.round((result.confidence || 0.8) * 100);
-  const executionTime = result.execution_time?.toFixed(1) || '?';
-
-  const formatName = (name: string) => {
-    return name
-      .replace(/_agent$/i, '')
-      .replace(/_/g, ' ')
-      .split(' ')
-      .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-      .join(' ');
-  };
-
-  return (
-    <div className="flex items-center gap-2">
-      <span className="text-slate-400">{formatName(agentName)}</span>
-      <span className="text-slate-600">•</span>
-      <span>{executionTime}s</span>
-      <span className="text-slate-600">•</span>
-      <span className={cn(
-        confidence >= 80 ? 'text-slate-400' : confidence >= 60 ? 'text-amber-500/70' : 'text-red-500/70'
-      )}>
-        {confidence}%
-      </span>
-    </div>
-  );
-}

@@ -1,19 +1,25 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { opsFontClass } from "../opsFonts";
+import {
+  nextRun, relTime, stripCells, dayTimeline, summarize, fmtClock, daysLabel, recentHistory, withLanes, runOutcome,
+} from "@/utils/autoReportSchedule.mjs";
 import {
   Clock, Search, Send, Mail, MessageSquare, Plus, Trash2,
   Play, Pause, RefreshCw, CheckCircle, AlertCircle, X, Save,
   Zap, Calendar, ChevronRight, Bot, Edit3, Settings
 } from "lucide-react";
 
-const ACP_URL = "http://localhost:8888";
+const ACP_URL = process.env.NEXT_PUBLIC_ACP_URL || "http://localhost:8888";
 
 interface HistoryEntry {
   timestamp: string;
   success: boolean;
   search_result: string;
   delivery: string;
+  delivered?: boolean;
+  content_check?: { verdict: 'complete' | 'partial' | 'missing'; missing: string[] } | null;
 }
 
 interface AutoReport {
@@ -69,13 +75,18 @@ export default function AutoReportsPage() {
   const [form, setForm] = useState<Partial<AutoReport>>(emptyForm);
   const [editId, setEditId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  // 남은 시간·시간표의 '지금'이 멈춰 있지 않게 30초마다 다시 그린다.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const i = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(i); }, []);
 
   const fetchReports = useCallback(async () => {
     try {
       const res = await fetch(`${ACP_URL}/api/auto-reports`);
       const data = await res.json();
       setReports(data.reports || []);
-    } catch { /* ACP not ready */ }
+      setLoadError(false);
+    } catch { setLoadError(true); }
     finally { setLoading(false); }
   }, []);
 
@@ -133,9 +144,21 @@ export default function AutoReportsPage() {
   const getOpt = (via: string) => DELIVER_OPTIONS.find(o => o.value === via) || DELIVER_OPTIONS[0];
   const fmtTime = (h: number, m: number) => `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 
+  const summary = useMemo(() => summarize(reports, now), [reports, now]);
+  const timeline = useMemo(() => dayTimeline(reports, now), [reports, now]);
+  const lanes = useMemo(() => withLanes(timeline.markers, 16, timeline.nowPct), [timeline]);
+  // 켜진 것을 먼저, 그 안에서는 다음 실행이 이른 순.
+  const ordered = useMemo(() => [...reports].sort((a, b) => {
+    if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+    const na = nextRun(a, now); const nb = nextRun(b, now);
+    return (na ? na.getTime() : Infinity) - (nb ? nb.getTime() : Infinity);
+  }), [reports, now]);
+  const timelineLabel = `Today's schedule, now ${timeline.nowLabel}: ` + (timeline.markers.length
+    ? timeline.markers.map((m: any) => `${m.name} ${m.time} ${m.state}`).join(', ') : 'nothing scheduled today');
+
   // ─── Render ───
   return (
-    <div className="min-h-screen bg-[#0a0a0f] text-gray-100">
+    <div className={`ops-root ${opsFontClass} min-h-screen bg-[#F3F4F7] text-[#0E1116]`}>
       {/* Toast */}
       {toast && (
         <div className={`fixed top-6 right-6 z-50 px-5 py-3 rounded-xl shadow-2xl flex items-center gap-3 backdrop-blur-sm border transition-all
@@ -251,140 +274,218 @@ export default function AutoReportsPage() {
         </div>
       )}
 
-      {/* ─── Header ─── */}
-      <div className="border-b border-gray-800/40 bg-gradient-to-b from-gray-900/40 to-transparent">
-        <div className="max-w-6xl mx-auto px-6 py-8">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center shadow-xl shadow-purple-500/20">
-                <Bot className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold tracking-tight">Auto Reports</h1>
-                <p className="text-gray-500 text-sm mt-0.5">Scheduled search &amp; delivery via KakaoTalk, Gmail, Telegram</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <button onClick={fetchReports}
-                className="p-2.5 bg-gray-800/40 border border-gray-700/40 rounded-xl hover:bg-gray-700/40 transition-all">
-                <RefreshCw className="w-4 h-4 text-gray-400" />
+      {/* ─── Today (dark band) ─── */}
+      <section aria-label="Today" className="bg-[#0C0F16] text-white">
+        <div className="max-w-[1280px] mx-auto px-8">
+          <div className="py-[18px] flex flex-wrap gap-3 items-center justify-between border-b border-[#222938]">
+            <nav aria-label="Breadcrumb" className="flex gap-2.5 items-center text-[15px]">
+              <a href="/" className="text-[#A7B0C0] hover:text-white">LogosAI</a>
+              <span className="text-[#5F6A7C]">/</span>
+              <span className="font-semibold">Auto Reports</span>
+            </nav>
+            <div className="flex gap-2.5 items-center">
+              <button onClick={fetchReports} aria-label="Refresh"
+                className="h-[46px] w-[46px] rounded-md border border-[#3A4354] flex items-center justify-center text-[#C9D1DE] hover:bg-[#151A24]">
+                <RefreshCw className="w-4 h-4" />
               </button>
               <button onClick={openCreate}
-                className="px-5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 rounded-xl hover:from-purple-500 hover:to-indigo-500 transition-all flex items-center gap-2 text-sm font-semibold shadow-lg shadow-purple-500/20">
-                <Plus className="w-4 h-4" /> New Report
+                className="h-[46px] px-[22px] rounded-md bg-[#3D5BFF] hover:bg-[#5A74FF] text-white text-[15px] font-semibold">
+                + New report
               </button>
             </div>
           </div>
 
-          {/* Stats */}
-          <div className="flex gap-8 mt-6">
-            {[
-              { label: "Total", value: reports.length, color: "text-gray-200" },
-              { label: "Active", value: reports.filter(r => r.enabled).length, color: "text-emerald-400" },
-              { label: "KakaoTalk", value: reports.filter(r => r.deliver_via === "kakaotalk").length, color: "text-yellow-400" },
-              { label: "Gmail", value: reports.filter(r => r.deliver_via === "email").length, color: "text-red-400" },
-              { label: "Telegram", value: reports.filter(r => r.deliver_via === "telegram").length, color: "text-blue-400" },
-            ].map(s => (
-              <div key={s.label} className="text-center">
-                <div className={`text-2xl font-bold tabular-nums ${s.color}`}>{s.value}</div>
-                <div className="text-[11px] text-gray-500 mt-0.5 font-medium">{s.label}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+          {loadError && (
+            <div role="alert" className="mt-6 rounded-md bg-[#FFB454] text-[#1B1204] px-4 py-3 text-[15px] font-semibold">
+              Cannot read reports from the agent runtime ({ACP_URL}). Numbers below are not current.
+            </div>
+          )}
 
-      {/* ─── Report List ─── */}
-      <div className="max-w-6xl mx-auto px-6 py-6">
-        {loading ? (
-          <div className="flex items-center justify-center py-32"><RefreshCw className="w-6 h-6 animate-spin text-gray-600" /></div>
-        ) : reports.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-32 text-gray-600">
-            <div className="w-20 h-20 rounded-3xl bg-gray-800/30 flex items-center justify-center mb-6"><Clock className="w-10 h-10 opacity-40" /></div>
-            <p className="text-lg font-medium text-gray-400">No reports yet</p>
-            <p className="text-sm text-gray-600 mt-1 mb-6">Create your first auto report to get started</p>
-            <button onClick={openCreate} className="px-5 py-2.5 bg-purple-600/20 border border-purple-500/30 text-purple-400 rounded-xl text-sm font-medium hover:bg-purple-600/30 transition-colors">
-              <Plus className="w-4 h-4 inline mr-2" />Create Report
-            </button>
+          <div className="pt-11 pb-9 flex flex-wrap gap-10 items-end justify-between">
+            <div className="flex flex-col gap-2.5">
+              <span className="text-[13px] font-semibold tracking-[2px] text-[#8FA2FF]">NEXT DELIVERY · 다음 전달</span>
+              {summary.next ? (
+                <>
+                  <div className="flex flex-wrap gap-6 items-baseline">
+                    <span className="ops-mono text-[128px] font-medium leading-[0.95] tracking-[-5px] tabular-nums">
+                      {fmtClock(summary.next.at.getHours(), summary.next.at.getMinutes())}
+                    </span>
+                    <span className="text-[28px] font-medium text-[#8FA2FF]">{relTime(summary.next.at, now)}</span>
+                  </div>
+                  <span className="text-[22px] font-semibold">
+                    {summary.next.report.name}{' '}
+                    <span className="text-[#A7B0C0] font-normal">→ {channelLabel(summary.next.report.deliver_via)} · {daysLabel(summary.next.report.days).toLowerCase()}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="ops-mono text-[128px] font-medium leading-[0.95] tracking-[-5px] text-[#5F6A7C]">--:--</span>
+                  <span className="text-[22px] font-semibold text-[#A7B0C0]">
+                    {loading ? 'Loading…' : 'Nothing scheduled — every report is paused'}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex gap-11">
+              <BandStat value={<>{summary.active}<span className="text-[#5F6A7C]">/{summary.total}</span></>} label="reports active" />
+              <BandStat value={summary.runs} label="runs recorded" />
+              <BandStat value={<span className={summary.failed ? 'text-[#FFB454]' : 'text-[#3DDBB4]'}>{summary.failed}</span>} label="failed runs" />
+            </div>
           </div>
-        ) : (
-          <div className="grid gap-3">
-            {reports.map(r => {
-              const opt = getOpt(r.deliver_via);
-              const Icon = opt.icon;
-              const isRunning = runningId === r.id;
-              return (
-                <div key={r.id}
-                  className={`group relative rounded-2xl border transition-all duration-200
-                    ${r.enabled ? "bg-gray-900/60 border-gray-800/60 hover:border-gray-600/40 hover:bg-gray-900/80" : "bg-gray-900/20 border-gray-800/30 opacity-40 hover:opacity-60"}`}>
-                  <div className="p-5 flex items-center gap-5">
-                    {/* Channel Icon */}
-                    <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${opt.bg}`}>
-                      <Icon className={`w-5 h-5 ${opt.color}`} />
-                    </div>
 
-                    {/* Content */}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2.5">
-                        <h3 className="font-semibold text-gray-100 truncate">{r.name}</h3>
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider
-                          ${r.enabled ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-gray-800/50 text-gray-500 border border-gray-700/30"}`}>
-                          {r.enabled ? "Active" : "Paused"}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-4 mt-1.5 text-sm text-gray-500">
-                        <span className="flex items-center gap-1.5"><Search className="w-3.5 h-3.5" /><span className="truncate max-w-[180px]">{r.search_query}</span></span>
-                        <span className="text-gray-700">→</span>
-                        <span className={`flex items-center gap-1.5 ${opt.color}`}>{r.recipient || r.recipient_email}</span>
-                        <span className="flex items-center gap-1.5 text-gray-600"><Clock className="w-3.5 h-3.5" />{r.days} {fmtTime(r.hour, r.minute)}</span>
-                      </div>
-                      {r.last_run && (
-                        <button onClick={() => setExpandedId(expandedId === r.id ? null : r.id)}
-                          className="text-[11px] text-gray-500 mt-1 hover:text-gray-300 transition-colors cursor-pointer flex items-center gap-1">
-                          <span>Last: {r.last_run}</span>
-                          {r.history && r.history.length > 0 && (
-                            <span className="text-gray-600">({r.history.length} runs) {expandedId === r.id ? "▲" : "▼"}</span>
-                          )}
-                        </button>
+          <div className="overflow-x-auto pb-9">
+            <div role="img" aria-label={timelineLabel} className="relative min-w-[820px] h-[190px]">
+              <div className="absolute left-0 right-0 top-[92px] h-1 rounded-sm bg-[#222938]" />
+              <div className="absolute left-0 top-[92px] h-1 rounded-sm bg-[#5F6A7C]" style={{ width: `${timeline.nowPct}%` }} />
+              {lanes.map((m: any) => {
+                const st = MARKER[m.state];
+                return (
+                  <div key={m.id}>
+                    <div className="absolute flex flex-col items-center gap-0.5 whitespace-nowrap -translate-x-1/2"
+                      style={{ left: `${m.pct}%`, top: m.side === 'above' ? (m.lane ? 0 : 34) : (m.lane ? 142 : 114) }}>
+                      {m.side === 'above' ? (
+                        <>
+                          <span className="text-[15px] font-semibold leading-5">{m.name}</span>
+                          <span className="ops-mono text-[13px] leading-4" style={{ color: st.ink }}>{m.time} {st.word}</span>
+                        </>
+                      ) : (
+                        <span className="text-[13px] text-[#A7B0C0] leading-4">{m.name} · {m.time} paused</span>
                       )}
                     </div>
+                    <span className="absolute rounded-full box-border -translate-x-1/2"
+                      style={{ left: `${m.pct}%`, top: 94 - st.size / 2, width: st.size, height: st.size, background: st.fill, border: st.border }} />
+                  </div>
+                );
+              })}
+              <span className="absolute w-0.5 h-11 bg-white -translate-x-1/2" style={{ left: `${timeline.nowPct}%`, top: 70 }} />
+              <span className="absolute ops-mono text-[13px] font-semibold whitespace-nowrap -translate-x-1/2 bg-[#0C0F16] px-1.5"
+                style={{ left: `${timeline.nowPct}%`, top: 114 }}>NOW {timeline.nowLabel}</span>
+              {[0, 6, 12, 18, 24].map((h) => (
+                <span key={h} className="absolute ops-mono text-xs text-[#7A8597]"
+                  style={h === 0 ? { left: 0, top: 172 } : h === 24 ? { right: 0, top: 172 } : { left: `${(h / 24) * 100}%`, top: 172, transform: 'translateX(-50%)' }}>
+                  {String(h).padStart(2, '0')}:00
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
 
-                    {/* Actions */}
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <ActionBtn onClick={() => openEdit(r)} title="Edit" icon={<Edit3 className="w-4 h-4 text-gray-400" />} />
-                      <ActionBtn onClick={() => handleToggle(r)} title={r.enabled ? "Pause" : "Resume"}
-                        icon={r.enabled ? <Pause className="w-4 h-4 text-amber-400" /> : <Play className="w-4 h-4 text-emerald-400" />} />
-                      <ActionBtn onClick={() => handleRun(r)} title="Run Now" disabled={isRunning}
-                        icon={isRunning ? <RefreshCw className="w-4 h-4 text-purple-400 animate-spin" /> : <Zap className="w-4 h-4 text-purple-400" />} />
-                      <ActionBtn onClick={() => handleDelete(r)} title="Delete" icon={<Trash2 className="w-4 h-4 text-red-400/60" />} hoverBg="hover:bg-red-950/40" />
-                    </div>
+      {/* ─── Reports (light) ─── */}
+      <main className="max-w-[1280px] mx-auto px-8 pt-10 pb-16 flex flex-col gap-5">
+        <div className="flex flex-wrap gap-3 items-baseline justify-between">
+          <h1 className="text-[30px] font-bold tracking-[-0.5px]">Reports <span className="text-[#7A8597] font-medium">{reports.length}</span></h1>
+          <div className="flex gap-[18px] items-center text-sm text-[#4A5362]">
+            <Legend color="#0E9F7E" label="Delivered" />
+            <Legend color="#D98A1C" label="Incomplete" />
+            <Legend color="#E0452F" label="Failed" />
+            <Legend color="#DADEE5" label="No run yet" />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center justify-center py-24"><RefreshCw className="w-6 h-6 animate-spin text-[#7A8597]" /></div>
+        ) : reports.length === 0 ? (
+          <div className="bg-white border border-[#DADEE5] rounded-[10px] px-7 py-14 text-center">
+            <p className="text-[20px] font-bold">{loadError ? 'Reports could not be loaded' : 'No reports yet'}</p>
+            <p className="text-[#4A5362] mt-2">{loadError ? 'The agent runtime did not answer.' : 'Create one to have a search run on a schedule and delivered to you.'}</p>
+          </div>
+        ) : (
+          ordered.map((r) => {
+            const cells = stripCells(r.history);
+            const done = cells.filter((c) => c !== 'none').length;
+            const ok = cells.filter((c) => c === 'ok' || c === 'partial').length;
+            const partial = cells.filter((c) => c === 'partial').length;
+            const at = nextRun(r, now);
+            const open = expandedId === r.id;
+            const recent = recentHistory(r.history, 5);
+            const to = r.deliver_via === 'email' ? r.recipient_email : r.recipient;
+            return (
+              <article key={r.id} className="bg-white border border-[#DADEE5] rounded-[10px] overflow-hidden">
+                <div className="px-7 py-[26px] flex flex-wrap gap-7 items-center">
+                  <div className="flex-[0_0_190px] flex flex-col gap-0.5">
+                    <span className={`ops-mono text-[56px] font-medium leading-none tracking-[-2px] ${r.enabled ? 'text-[#0E1116]' : 'text-[#8A93A0]'}`}>
+                      {fmtClock(r.hour, r.minute)}
+                    </span>
+                    <span className="text-sm font-semibold tracking-[1px] text-[#4A5362]">{daysLabel(r.days)}</span>
                   </div>
 
-                  {/* Execution History (expandable) */}
-                  {expandedId === r.id && r.history && r.history.length > 0 && (
-                    <div className="border-t border-gray-800/40 px-5 py-3 bg-gray-950/50">
-                      <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Execution History</div>
-                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                        {r.history.map((h, hi) => (
-                          <div key={hi} className="flex items-start gap-3 text-xs text-gray-500 py-1">
-                            <span className={`mt-0.5 ${h.success ? "text-emerald-500" : "text-red-500"}`}>
-                              {h.success ? <CheckCircle className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
-                            </span>
-                            <span className="text-gray-500 shrink-0 w-28">{h.timestamp}</span>
-                            <span className="text-gray-400 truncate">{h.search_result}</span>
-                          </div>
-                        ))}
-                      </div>
+                  <div className="flex-[3_1_300px] min-w-0 flex flex-col gap-2">
+                    <div className="flex flex-wrap gap-3 items-center">
+                      <h2 className="text-[22px] font-bold tracking-[-0.3px]">{r.name}</h2>
+                      <span className={`text-xs font-bold tracking-[1px] px-2.5 py-1 rounded ${r.enabled ? 'bg-[#D9F5EC] text-[#0A6B55]' : 'bg-[#E6E9EE] text-[#4A5362]'}`}>
+                        {r.enabled ? 'ACTIVE' : 'PAUSED'}
+                      </span>
                     </div>
-                  )}
+                    <span className="text-base text-[#2B323D] truncate">“{r.search_query}”</span>
+                    <span className="text-sm text-[#4A5362] truncate">
+                      <strong className="text-[#0E1116]">{channelLabel(r.deliver_via)}</strong> → {to || '—'} · next {at ? `${nextDayWord(at, now)} ${fmtClock(at.getHours(), at.getMinutes())}` : 'none while paused'}
+                    </span>
+                  </div>
+
+                  <button onClick={() => setExpandedId(open ? null : r.id)} aria-expanded={open}
+                    className="flex-[1_1_260px] flex flex-col gap-2.5 text-left rounded-md hover:bg-[#F7F8FA] -m-2 p-2">
+                    <div role="img" aria-label={`Last ${done} of 20 runs: ${ok} delivered (${partial} incomplete), ${done - ok} failed`} className="flex gap-1 items-end">
+                      {cells.map((c, i) => (
+                        <span key={i} className="w-[9px] h-9 rounded-sm" style={{ background: c === 'ok' ? '#0E9F7E' : c === 'partial' ? '#D98A1C' : c === 'fail' ? '#E0452F' : '#DADEE5' }} />
+                      ))}
+                    </div>
+                    <span className="text-sm text-[#4A5362]">
+                      <strong className="ops-mono text-base text-[#0E1116]">{done ? `${ok}/${done}` : '0'}</strong>{' '}
+                      {done ? `delivered${partial ? ` (${partial} incomplete)` : ''} · last ${r.last_run || '—'}` : 'runs · never run'}
+                      <span className="text-[#2747F5] font-semibold"> · {open ? 'hide' : 'what was sent'}</span>
+                    </span>
+                  </button>
+
+                  <div className="flex gap-2 items-center">
+                    <button onClick={() => handleRun(r)} disabled={runningId === r.id}
+                      className="h-[46px] px-[18px] rounded-md bg-[#0E1116] hover:bg-[#2B323D] text-white text-[15px] font-semibold disabled:opacity-60">
+                      {runningId === r.id ? 'Running…' : 'Run now'}
+                    </button>
+                    <button onClick={() => handleToggle(r)}
+                      className="h-[46px] px-4 rounded-md border border-[#C3C9D3] bg-white hover:bg-[#F3F4F7] text-[15px] font-medium">
+                      {r.enabled ? 'Pause' : 'Resume'}
+                    </button>
+                    <button onClick={() => openEdit(r)}
+                      className="h-[46px] px-4 rounded-md border border-[#C3C9D3] bg-white hover:bg-[#F3F4F7] text-[15px] font-medium">Edit</button>
+                    <button onClick={() => handleDelete(r)} aria-label={`Delete ${r.name}`}
+                      className="h-[46px] w-[46px] rounded-md border border-[#C3C9D3] bg-white hover:bg-[#FDECE9] text-[#4A5362] hover:text-[#B3261E] flex items-center justify-center">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-              );
-            })}
-          </div>
+
+                {open && (
+                  <div className="bg-[#F7F8FA] border-t border-[#DADEE5] px-7 pt-[22px] pb-[26px] flex flex-col gap-4">
+                    <span className="text-[13px] font-bold tracking-[1.5px] text-[#4A5362]">
+                      WHAT WAS SENT · 전달 내용 {recent.length ? `· latest ${recent.length} of ${(r.history || []).length}` : ''}
+                    </span>
+                    {recent.length === 0 ? (
+                      <p className="text-[#4A5362]">This report has not run yet.</p>
+                    ) : recent.map((h, i) => { const o = runOutcome(h); return (
+                      <div key={i} className={`flex flex-wrap gap-6 items-start ${i ? 'border-t border-[#DADEE5] pt-4' : ''}`}>
+                        <div className="flex-[0_0_190px] flex flex-col gap-1">
+                          <span className="ops-mono text-[15px] font-medium">{h.timestamp}</span>
+                          <span className={`text-sm font-bold ${o.cell === 'ok' ? 'text-[#0B7A61]' : o.cell === 'partial' ? 'text-[#9A5B00]' : 'text-[#B3261E]'}`}>{o.label}</span>
+                          {o.missing.length > 0 && <span className="text-[13px] text-[#4A5362]">Missing: {o.missing.join(', ')}</span>}
+                        </div>
+                        <div className="flex-[1_1_480px] min-w-0 flex flex-col gap-2">
+                          <p className={`${i ? 'text-[15px]' : 'text-lg'} leading-[1.55] max-w-[760px] whitespace-pre-wrap break-words`}>{h.search_result || '—'}</p>
+                          <span className="ops-mono text-[13px] text-[#4A5362] break-words">{h.delivery}</span>
+                        </div>
+                      </div>
+                    ); })}
+                  </div>
+                )}
+              </article>
+            );
+          })
         )}
-      </div>
+      </main>
 
       <style jsx global>{`
+        .ops-root { font-family: var(--ops-sans), system-ui, sans-serif; }
+        .ops-root .ops-mono { font-family: var(--ops-mono), ui-monospace, monospace; }
         @keyframes slideIn { from { transform: translateX(100px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
       `}</style>
     </div>
@@ -392,6 +493,40 @@ export default function AutoReportsPage() {
 }
 
 // ─── Sub-components ───
+
+const MARKER: Record<string, { ink: string; word: string; size: number; fill: string; border: string }> = {
+  delivered: { ink: "#3DDBB4", word: "delivered", size: 20, fill: "#3DDBB4", border: "4px solid #0C0F16" },
+  failed: { ink: "#FFB454", word: "failed", size: 20, fill: "#FFB454", border: "4px solid #0C0F16" },
+  missed: { ink: "#FFB454", word: "no run recorded", size: 20, fill: "#0C0F16", border: "3px solid #FFB454" },
+  next: { ink: "#8FA2FF", word: "next", size: 28, fill: "#3D5BFF", border: "5px solid #0C0F16" },
+  upcoming: { ink: "#A7B0C0", word: "later", size: 16, fill: "#0C0F16", border: "3px solid #8FA2FF" },
+  paused: { ink: "#A7B0C0", word: "paused", size: 14, fill: "#0C0F16", border: "2px solid #7A8597" },
+};
+
+function channelLabel(via: string) {
+  return via === "kakaotalk" ? "KakaoTalk" : via === "email" ? "Gmail" : via === "telegram" ? "Telegram" : via;
+}
+
+function nextDayWord(at: Date, now: Date) {
+  const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()
+    - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86400000);
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  return `${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+}
+
+function BandStat({ value, label }: { value: React.ReactNode; label: string }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="ops-mono text-[48px] font-medium leading-none tabular-nums">{value}</span>
+      <span className="text-sm text-[#A7B0C0]">{label}</span>
+    </div>
+  );
+}
+
+function Legend({ color, label }: { color: string; label: string }) {
+  return <span className="flex gap-1.5 items-center"><span className="w-2 h-[18px] rounded-sm" style={{ background: color }} />{label}</span>;
+}
 
 function Field({ label, placeholder, value, onChange, icon }: {
   label: string; placeholder: string; value: string; onChange: (v: string) => void; icon?: React.ReactNode;

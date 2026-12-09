@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // 개발 모드 코너의 Next.js dev-tools 표시기("N" 로고마크) 숨김
+  devIndicators: false,
   async rewrites() {
     return [
       {

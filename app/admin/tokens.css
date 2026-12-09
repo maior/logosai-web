@@ -1,0 +1,278 @@
+/**
+ * /admin 디자인 토큰 (2026-07-31)
+ *
+ * 왜 이 파일이 생겼나 — 진단은 취향이 아니라 계측이었다:
+ *
+ *     색     24가지 (원시 Tailwind 팔레트 산발)
+ *     타이포 10단계 — 8px·9px·10px·11px 임의값, sub-12px 텍스트 70곳
+ *     간격   13가지 — 리듬 없음
+ *
+ * 값은 전부 **검증한 것**이다.
+ *
+ * 1) 마크/채움 색 — dataviz 검증기 통과 (dark, surface #020617):
+ *      #059669 #d97706 #e11d48 #0284c7 #7c3aed  → ALL CHECKS PASS
+ *      (명도 밴드 L 0.48–0.67 · 채도 하한 · 색각 분리 · 표면 대비 ≥3:1)
+ *    처음 쓰던 400단계(#34d399 등)는 명도 밴드를 벗어나고
+ *    violet↔sky 가 색각 ΔE 5.2 로 실패했다.
+ *
+ * 2) 텍스트 색 — WCAG 대비 실측 (패널 #0f172a 기준):
+ *      emerald-400 9.29 · amber-400 10.69 · rose-400 6.63 · sky-400 8.33
+ *      slate-200 14.48 · slate-400 6.96   → 전부 본문 기준 4.5 통과
+ *      slate-500 3.75 → **본문 금지**, UI·대형 텍스트에만
+ *
+ * 3) 타이포 — 본문 하한 12px. 11px 는 마이크로 라벨(대문자 트래킹) 전용.
+ *    8px·9px 는 없앤다. 화면은 읽으라고 있는 것이다.
+ *
+ * 규칙: **색은 상태에만 쓴다.** 정상까지 색칠하면 어긋난 곳이 묻힌다
+ * (Pulse System 탭이 지켜온 규약과 같다). 그리고 색 단독으로 정보를
+ * 전달하지 않는다 — 언제나 라벨을 동반한다.
+ */
+
+:root {
+  /* ── 표면 (깊이 3단계로 제한. 더 늘리면 위계가 아니라 얼룩이 된다) ── */
+  --a-surface: #020617;      /* 페이지 바닥 */
+  --a-panel:   #0f172a;      /* 카드 */
+  --a-raised:  #1e293b;      /* 카드 안의 강조 블록 */
+  --a-line:    #1e293b;      /* 경계 */
+  --a-line-soft: #172033;
+
+  /* ── 잉크 (텍스트 전용. 상태색을 본문에 쓰지 않는다) ── */
+  --a-ink:      #e2e8f0;     /* 본문·수치      14.48:1 */
+  --a-ink-dim:  #94a3b8;     /* 보조 설명       6.96:1 */
+  --a-ink-mute: #64748b;     /* 라벨·비활성     3.75:1 — 본문 금지 */
+
+  /* ── 상태 마크 (검증 통과 세트. 배지 배경·점·막대에 쓴다) ── */
+  --a-good-mark: #059669;
+  --a-warn-mark: #d97706;
+  --a-crit-mark: #e11d48;
+  --a-info-mark: #0284c7;
+  --a-note-mark: #7c3aed;
+
+  /* ── 상태 잉크 (같은 색상의 밝은 단계. 텍스트 대비 확보) ── */
+  --a-good-ink: #34d399;
+  --a-warn-ink: #fbbf24;
+  --a-crit-ink: #fb7185;
+  --a-info-ink: #38bdf8;
+  --a-note-ink: #a78bfa;
+
+  /* ── 타이포 스케일 (10단계 → 5단계) ── */
+  --a-t-micro: 11px;   /* 마이크로 라벨. 대문자 + 트래킹 전용 */
+  --a-t-body:  12.5px; /* 본문 하한 */
+  --a-t-base:  14px;   /* 기본 */
+  --a-t-lg:    18px;   /* 소제목 */
+  --a-t-hero:  26px;   /* 수치 헤드라인 */
+
+  /* ── 간격 리듬 (13가지 → 4의 배수 5단계) ── */
+  --a-s1: 4px;  --a-s2: 8px;  --a-s3: 12px;  --a-s4: 16px;  --a-s6: 24px;
+
+  --a-radius: 10px;
+  --a-radius-sm: 6px;
+}
+
+/* ── 마이크로 라벨: 작을수록 트래킹을 벌려야 읽힌다 ── */
+.a-label {
+  font-size: var(--a-t-micro);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--a-ink-mute);
+  font-weight: 600;
+}
+
+/* ── 수치: 자리 흔들림 방지 (표에서 세로가 어긋나면 비교가 안 된다) ── */
+.a-num { font-variant-numeric: tabular-nums; }
+
+/* ── 카드 ── */
+.a-card {
+  background: var(--a-panel);
+  border: 1px solid var(--a-line);
+  border-radius: var(--a-radius);
+  padding: var(--a-s4);
+}
+
+/* ── 상태 배지: 색 + 점 + 라벨. 셋이 항상 함께 간다 ── */
+.a-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--a-t-micro); font-weight: 600;
+  padding: 2px 8px; border-radius: 999px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.a-badge::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor; flex: none;
+}
+.a-badge.is-good { color: var(--a-good-ink); background: color-mix(in srgb, var(--a-good-mark) 14%, transparent); }
+.a-badge.is-warn { color: var(--a-warn-ink); background: color-mix(in srgb, var(--a-warn-mark) 14%, transparent); }
+.a-badge.is-crit { color: var(--a-crit-ink); background: color-mix(in srgb, var(--a-crit-mark) 14%, transparent); }
+.a-badge.is-info { color: var(--a-info-ink); background: color-mix(in srgb, var(--a-info-mark) 14%, transparent); }
+/* 중립: 정상까지 색칠하지 않는다 */
+.a-badge.is-mute { color: var(--a-ink-mute); background: transparent; }
+
+/* ── 수치 헤드라인 ── */
+.a-hero { font-size: var(--a-t-hero); font-weight: 650; letter-spacing: -.02em;
+          color: var(--a-ink); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.a-hero.is-unknown { color: var(--a-ink-mute); }   /* 모름 ≠ 0 */
+
+/* ── 표: 경계선을 그리지 말고 여백으로 나눈다 ── */
+.a-row {
+  display: grid; align-items: center; gap: var(--a-s3);
+  padding: var(--a-s2) var(--a-s3);
+  border-radius: var(--a-radius-sm);
+}
+.a-row + .a-row { box-shadow: inset 0 1px 0 var(--a-line-soft); }
+.a-row:hover { background: var(--a-raised); }
+
+/* ── 막대: 얇게. 두꺼운 막대는 값보다 잉크를 더 쓴다 ── */
+.a-bar { height: 6px; border-radius: 3px; background: var(--a-raised); overflow: hidden; display: flex; }
+.a-bar > i { display: block; height: 100%; }
+.a-bar > i + i { box-shadow: -2px 0 0 var(--a-panel); }   /* 2px 표면 간격 */
+
+/* ══════════════════════════════════════════════════════════════
+ * Overview 계기판 레이아웃 (2026-08-18 추가)
+ *
+ * ⚠️ 위 토큰 값은 하나도 바꾸지 않았다 — 이 파일은 Pipeline·Harness·
+ *    NodeTokens 뷰와 공유한다. 아래는 **추가**뿐이다.
+ *
+ * 🎯 왜 (진단)
+ *   1) 섹션 9개가 전부 같은 무게의 .a-card 로 전폭 세로 스택이라 위계가
+ *      "순서"밖에 없었다. 답 하나 보려고 스크롤해야 했다.
+ *   2) `repeat(auto-fit, minmax(...))` 가 5곳이었다. 창 폭이 구도를 결정해서
+ *      "KPI 4"가 4열/3열/2열/1열로 제멋대로 흩어졌다. 의도한 구도가 없다.
+ *      → 열 수를 **명시적 breakpoint 로 고정**한다. 폭이 아니라 설계가 정한다.
+ *   3) 타입 스케일이 11~26px 5단계뿐이라 화면 대부분이 12.5~14px 한 덩어리였다.
+ *      → display 단계를 추가해 계기판 수치가 배경 텍스트와 갈라지게 한다.
+ * ══════════════════════════════════════════════════════════════ */
+
+:root {
+  /* 계기판 수치 전용 단계. 본문(12.5)과 4배 차이를 만들어 위계를 크기로 세운다 */
+  --a-t-display: 32px;
+}
+
+/* ── Zone C — 진단 2열(렌즈 | 드리프트). 렌즈가 축·라벨을 갖고 있어 더 넓다 ── */
+.a-grid-diag { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--a-s3); align-items: start; }
+@media (max-width: 1080px) { .a-grid-diag { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Zone D — 참조(접힘 안쪽) 3열 ── */
+.a-grid-ref { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--a-s3); align-items: start; }
+@media (max-width: 1080px) { .a-grid-ref { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .a-grid-ref { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── 타일 묶음(서비스·자산 칸) 2열 고정 ── */
+.a-grid-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--a-s2); }
+@media (max-width: 480px) { .a-grid-pair { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Zone A — 상태 스트립: 한 줄. 정상이면 조용하고 낮은 채도 ── */
+.a-strip {
+  display: flex; align-items: center; gap: var(--a-s4); flex-wrap: wrap;
+  padding: var(--a-s3) var(--a-s4);
+  border: 1px solid var(--a-line); border-radius: var(--a-radius);
+  background: var(--a-panel);
+}
+.a-strip.is-alert { border-color: var(--a-crit-mark); background: color-mix(in srgb, var(--a-crit-mark) 7%, var(--a-panel)); }
+.a-strip.is-unknown { border-color: var(--a-warn-mark); background: color-mix(in srgb, var(--a-warn-mark) 7%, var(--a-panel)); }
+
+/* 칩: 라벨 + 수치. 색은 이상에만 — 정상 칩은 무채색이다 */
+.a-chip { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.a-chip > b { font-size: var(--a-t-base); font-weight: 650; font-variant-numeric: tabular-nums; color: var(--a-ink); }
+
+/* ── 접힘 블록: 참조 자료와 배경 설명만. 경보는 절대 여기 넣지 않는다 ── */
+.a-fold > summary {
+  cursor: pointer; list-style: none;
+  font-size: var(--a-t-micro); letter-spacing: .06em; text-transform: uppercase;
+  color: var(--a-ink-mute); font-weight: 600;
+  padding: var(--a-s2) 0;
+}
+.a-fold > summary::-webkit-details-marker { display: none; }
+.a-fold > summary::before { content: "▸ "; }
+.a-fold[open] > summary::before { content: "▾ "; }
+.a-fold > summary:hover { color: var(--a-ink-dim); }
+
+/* ══════════════════════════════════════════════════════════════
+ * Overview — 승인된 시안 반영 (2026-08-18)
+ *
+ * ⚠️ 위 토큰 값은 여전히 하나도 바꾸지 않았다. 이 파일은 Pipeline·Harness·
+ *    NodeTokens 뷰와 공유한다 — 아래는 **추가**뿐이다.
+ *
+ * 구조: 머리 → 상태 한 줄 → 손봐야 할 것 → 서브시스템 8칸 → 규모 → 배경.
+ * 서브시스템 순서 자체가 '이 결과가 나온 경로'라서 경로 띠를 따로 그리지 않는다.
+ * ══════════════════════════════════════════════════════════════ */
+
+:root {
+  --a-t-sm: 13px;   /* 등폭 대상명·배경 링크. 본문(12.5)과 소제목(14) 사이 */
+  --a-t-xl: 22px;   /* 섹션 제목 · 서브시스템 칸의 수치 */
+  --a-ink-faint: #475569;  /* 목록 번호·화살표. UI 장식 전용 — 본문 금지 */
+  --a-s10: 40px;    /* 블록 사이 — 섹션이 서로 다른 질문에 답한다는 표시 */
+}
+
+/* ── 상태칩: 점 + 라벨. 색 단독으로 정보를 전달하지 않는다 ──
+   .a-badge 와 달리 테두리·배경이 없다. 8칸/작업줄에서 배지가 칸마다
+   상자를 만들면 값보다 상자가 먼저 보인다. */
+.a-tag {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--a-t-micro); font-weight: 600;
+  letter-spacing: .04em; white-space: nowrap;
+}
+.a-tag::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%;
+  background: currentColor; flex: none;
+}
+
+/* ── 누적 배지: 이 값은 기간 선택과 무관하다 ──
+   원천 8개 중 셋(decisions·test_runs·learning)은 기간 파라미터가 없다.
+   표시를 지우면 "7일"이라 써둔 화면이 거짓말을 한다. */
+.a-scope {
+  font-size: 10px; font-weight: 600; letter-spacing: .04em;
+  color: var(--a-ink-mute); background: var(--a-raised);
+  border-radius: var(--a-radius-sm); padding: 1px 6px; white-space: nowrap;
+}
+
+/* ── 기간 선택 세그먼트 ── */
+.a-seg { display: flex; gap: 2px; background: var(--a-panel); border-radius: 7px; padding: 3px; }
+.a-seg > button {
+  appearance: none; border: 0; cursor: pointer; font: inherit;
+  font-size: var(--a-t-body); color: var(--a-ink-mute);
+  background: transparent; padding: 5px 13px; border-radius: 5px;
+}
+.a-seg > button:hover { color: var(--a-ink-dim); }
+.a-seg > button.is-on { color: var(--a-ink); background: var(--a-raised); font-weight: 600; }
+
+/* ── 손봐야 할 것: 번호 · 값 · 본문 · 화살표 ──
+   값 칸을 고정폭으로 두어 여러 줄의 수치가 오른쪽 맞춤으로 정렬된다.
+   자릿수가 흔들리면 비교가 안 된다. */
+.a-task {
+  display: grid; grid-template-columns: 30px 118px 1fr 20px;
+  gap: 22px; align-items: center;
+  padding: 20px 0; border-top: 1px solid var(--a-line-soft);
+}
+.a-task:hover { background: color-mix(in srgb, var(--a-panel) 60%, transparent); }
+@media (max-width: 700px) {
+  .a-task { grid-template-columns: 24px 88px 1fr; gap: var(--a-s3); }
+  .a-task > svg:last-child { display: none; }
+}
+
+/* ── 서브시스템 8칸: 4열 × 2행 고정 ──
+   열 수는 breakpoint 로 고정한다. auto-fit 을 쓰면 창 폭이 구도를 정해
+   파이프라인이 3열/5열로 흩어지고 '순서가 곧 경로'라는 뜻이 사라진다. */
+.a-grid-sub { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 48px; }
+@media (max-width: 1080px) { .a-grid-sub { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--a-s6) var(--a-s6); } }
+@media (max-width: 560px) { .a-grid-sub { grid-template-columns: minmax(0, 1fr); gap: var(--a-s4); } }
+.a-subcell { display: block; padding-top: 18px; border-top: 1px solid var(--a-line-soft); }
+
+/* ── 규모: 수치 4 + 추이 ── */
+.a-grid-scale { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 200px; gap: 48px; align-items: end; }
+@media (max-width: 1080px) { .a-grid-scale { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--a-s6); } }
+@media (max-width: 560px) { .a-grid-scale { grid-template-columns: minmax(0, 1fr); gap: var(--a-s4); } }
+
+/* ── 배경 3열 ── */
+.a-grid-backdrop { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 48px; }
+@media (max-width: 900px) { .a-grid-backdrop { grid-template-columns: minmax(0, 1fr); gap: var(--a-s4); } }
+
+/* ── ⓘ 토글: 설명 문단을 상시 노출하지 않되 지우지도 않는다 ── */
+.a-info {
+  appearance: none; cursor: pointer; font: inherit;
+  font-size: var(--a-t-micro); line-height: 1;
+  color: var(--a-ink-mute); background: transparent;
+  border: 1px solid var(--a-line); border-radius: 999px;
+  width: 16px; height: 16px; padding: 0; flex: none;
+}
+.a-info:hover { color: var(--a-ink-dim); border-color: var(--a-ink-mute); }

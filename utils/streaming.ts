@@ -2,6 +2,14 @@
  * logos_api SSE 스트리밍 처리
  */
 
+import { filterLastStage } from './stageFilter.mjs';
+import { getHeaders } from './api';
+import { isAbortError, stoppedState } from './streamAbort.mjs';
+import { reduceParts, finishParts } from './parts.mjs';
+
+/** 메시지 조각 — 정의는 parts.mjs 하나다. */
+export type Part = import('./parts.mjs').Part;
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8090';
 const API_VERSION = process.env.NEXT_PUBLIC_API_VERSION || 'v1';
 const API_BASE = `${API_URL}/api/${API_VERSION}`;
@@ -79,12 +87,16 @@ function extractAnswerFromContent(content: string): string {
  * - ar.data.data.result.answer (새로운 WorkflowOrchestrator 형식)
  * - ar.data.result.answer
  */
-function extractCleanResponse(agentResults: any[]): string {
+function extractCleanResponse(agentResults: any[], forceFull: boolean = false): string {
   if (!agentResults || agentResults.length === 0) return '';
+
+  // 다단계 워크플로우 → 마지막 stage 만 (logos_api 와 동일 규칙, stageFilter.mjs 참조)
+  // forceFull: 쿼리 기반 평가가 마지막 stage 답을 불충분 판정 → 전체 유지
+  const filtered = filterLastStage(agentResults, forceFull) || agentResults;
 
   const answers: string[] = [];
 
-  for (const ar of agentResults) {
+  for (const ar of filtered) {
     let content: string | undefined;
 
     // 1. 새로운 중첩 구조 처리: ar.data.data.result.answer 또는 ar.data.result.answer
@@ -142,12 +154,34 @@ export interface StreamingState {
   agents: AgentInfo[];
   currentAgent?: string;
   error?: string;
+  // 지금까지 쌓인 메시지 조각 (계획·단계·질문·판정). 진행 중에도 읽을 수 있다.
+  parts?: Part[];
   // 🆕 워크플로우 정보
   availableAgents?: AgentInfo[];
   workflowVisualization?: string;
   totalStages?: number;
   // 🆕 메모리 컨텍스트
   memoryCount?: number;
+  // 🆕 Goal Decomposition 진행
+  goalProgress?: {
+    goals: Array<{ id: string; title: string; status: string; result?: string }>;
+    totalGoals: number;
+    completedGoals: number;
+    progress: string;
+    isActive: boolean;
+  };
+  // 🆕 SSE Bidirectional V2 — Workflow-Level Interaction
+  pendingInteraction?: {
+    requestId: string;
+    type: 'confirm' | 'select' | 'checkbox' | 'form';
+    question: string;
+    options: Array<{ id: string; label: string; description?: string }>;
+    fields: Array<{ id: string; label: string; type: string; required: boolean; default?: any; placeholder?: string }>;
+    details: Record<string, any>;
+    timeout: number;
+    step: number;
+    totalSteps: number;
+  };
 }
 
 export interface AgentInfo {
@@ -205,7 +239,11 @@ export interface StreamMessage {
   agentResults?: AgentResult[];
   metadata?: any;
   knowledgeGraph?: KnowledgeGraphData | null;
+  mapData?: any;       // Google Maps 지도 데이터 (markers, route, center)
+  chartHtml?: string;  // 시각화 HTML 문서 (본문과 분리 렌더 — 2026-07-18)
   sessionId?: string;  // 서버에서 생성/반환된 세션 ID
+  artifacts?: any[];   // 에이전트가 생성한 파일 (PPTX, XLSX 등)
+  parts?: Part[];      // 메시지 조각 — 계획·단계·질문·산출물·판정·글
 }
 
 export interface AgentResult {
@@ -223,6 +261,8 @@ export interface ChatStreamOptions {
   query: string;
   email: string;
   sessionId?: string;
+  fileIds?: string[];  // 첨부 문서(요약/분석용) — RAG 인덱싱 없이 백엔드가 텍스트 주입
+  signal?: AbortSignal;  // 생성 중단 — abort 되면 읽기를 멈추고 그때까지 받은 결과를 돌려준다
   onStateChange?: (state: StreamingState) => void;
   onMessage?: (message: StreamMessage) => void;
   onSessionCreated?: (sessionId: string) => void;  // 새 세션 생성 시 콜백
@@ -233,7 +273,7 @@ export interface ChatStreamOptions {
  * 채팅 스트리밍 시작
  */
 export async function startChatStream(options: ChatStreamOptions): Promise<StreamMessage | null> {
-  const { query, email, sessionId, onStateChange, onMessage, onSessionCreated, onError } = options;
+  const { query, email, sessionId, fileIds, signal, onStateChange, onMessage, onSessionCreated, onError } = options;
 
   const initialState: StreamingState = {
     isConnected: false,
@@ -246,11 +286,16 @@ export async function startChatStream(options: ChatStreamOptions): Promise<Strea
 
   onStateChange?.(initialState);
 
+  // try 밖에 둔다 — 중단됐을 때 catch 가 그때까지의 결과·상태를 읽어야 한다.
+  let finalResult: StreamMessage | null = null;
+  let currentState: StreamingState = initialState;
+
   try {
     const response = await fetch(`${API_BASE}/chat/stream`, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
+        // 다른 요청과 같은 인증 헤더(Authorization / X-User-Email) — 만드는 곳은 api.ts 하나.
+        ...getHeaders(),
         'Accept': 'text/event-stream',
         'Cache-Control': 'no-cache',
       },
@@ -258,7 +303,9 @@ export async function startChatStream(options: ChatStreamOptions): Promise<Strea
         query,
         email,
         session_id: sessionId,
+        ...(fileIds && fileIds.length > 0 ? { file_ids: fileIds } : {}),
       }),
+      signal,
     });
 
     if (!response.ok) {
@@ -273,9 +320,8 @@ export async function startChatStream(options: ChatStreamOptions): Promise<Strea
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
-    let finalResult: StreamMessage | null = null;
     let capturedSessionId: string | undefined = sessionId;  // 서버에서 반환된 세션 ID 추적
-    let currentState: StreamingState = {
+    currentState = {
       ...initialState,
       isConnected: true,
       isProcessing: true,
@@ -365,6 +411,11 @@ export async function startChatStream(options: ChatStreamOptions): Promise<Strea
 
     return finalResult;
   } catch (error) {
+    // 사용자가 중단했다 — 오류가 아니다. onError 를 부르지 않고 받은 데까지를 돌려준다.
+    if (isAbortError(error, signal)) {
+      onStateChange?.(stoppedState(currentState));
+      return finalResult;
+    }
     const err = error instanceof Error ? error : new Error(String(error));
     onError?.(err);
     onStateChange?.({
@@ -381,7 +432,26 @@ export async function startChatStream(options: ChatStreamOptions): Promise<Strea
 /**
  * SSE 이벤트 처리
  */
+/**
+ * 이벤트 하나를 처리한다. 진행 상태는 예전 그대로 계산하고(processEventState),
+ * 그 옆에서 메시지 조각을 쌓는다 — 화면이 조각으로 옮겨 갈 때까지 둘이 함께 간다.
+ */
 function processEvent(
+  eventType: string,
+  eventData: any,
+  currentState: StreamingState
+): { state: StreamingState; finalMessage?: StreamMessage } {
+  const result = processEventState(eventType, eventData, currentState);
+  const parts = reduceParts(currentState.parts ?? [], eventType, eventData);
+  if (!result.finalMessage) return { state: { ...result.state, parts } };
+  const finished = finishParts(parts, result.finalMessage);
+  return {
+    state: { ...result.state, parts: finished },
+    finalMessage: { ...result.finalMessage, parts: finished },
+  };
+}
+
+function processEventState(
   eventType: string,
   eventData: any,
   currentState: StreamingState
@@ -399,6 +469,117 @@ function processEvent(
           message: data.message || '',
         },
       };
+
+    case 'plan_created': {
+      const tree = data.tree || {};
+      const subGoals = (tree.sub_goals || []).map((sg: any) => ({
+        id: sg.id || '',
+        title: sg.title || '',
+        status: 'pending',
+      }));
+      return {
+        state: {
+          ...currentState,
+          currentStage: 'planning',
+          message: `Planning: ${data.goals || 0} goals`,
+          goalProgress: {
+            goals: subGoals,
+            totalGoals: data.goals || subGoals.length,
+            completedGoals: 0,
+            progress: '0%',
+            isActive: true,
+          },
+        },
+      };
+    }
+
+    case 'goal_started':
+      return {
+        state: {
+          ...currentState,
+          currentStage: 'executing',
+          message: data.title || 'Executing goal...',
+          goalProgress: currentState.goalProgress ? {
+            ...currentState.goalProgress,
+            goals: currentState.goalProgress.goals.map((g: any) =>
+              g.id === data.goal_id ? { ...g, status: 'running' } : g
+            ),
+            progress: data.progress || currentState.goalProgress.progress,
+          } : undefined,
+        },
+      };
+
+    case 'goal_completed':
+      return {
+        state: {
+          ...currentState,
+          goalProgress: currentState.goalProgress ? {
+            ...currentState.goalProgress,
+            goals: currentState.goalProgress.goals.map((g: any) =>
+              g.id === data.goal_id ? { ...g, status: 'completed', result: data.result } : g
+            ),
+            completedGoals: (currentState.goalProgress.completedGoals || 0) + 1,
+            progress: data.progress || currentState.goalProgress.progress,
+          } : undefined,
+        },
+      };
+
+    case 'goal_failed':
+      return {
+        state: {
+          ...currentState,
+          goalProgress: currentState.goalProgress ? {
+            ...currentState.goalProgress,
+            goals: currentState.goalProgress.goals.map((g: any) =>
+              g.id === data.goal_id ? { ...g, status: 'failed', result: data.error } : g
+            ),
+            progress: data.progress || currentState.goalProgress.progress,
+          } : undefined,
+        },
+      };
+
+    case 'plan_completed':
+      return {
+        state: {
+          ...currentState,
+          goalProgress: currentState.goalProgress ? {
+            ...currentState.goalProgress,
+            isActive: false,
+            progress: data.progress || '100%',
+          } : undefined,
+        },
+      };
+
+    // SSE Bidirectional V2: Workflow-level interaction
+    case 'interaction_required': {
+      return {
+        state: {
+          ...currentState,
+          message: data.question || 'User interaction required',
+          pendingInteraction: {
+            requestId: data.request_id,
+            type: data.type || 'confirm',
+            question: data.question || '',
+            options: data.options || [],
+            fields: data.fields || [],
+            details: data.details || {},
+            timeout: data.timeout || 60,
+            step: data.step || 1,
+            totalSteps: data.total_steps || 1,
+          },
+        },
+      };
+    }
+
+    case 'interaction_complete': {
+      return {
+        state: {
+          ...currentState,
+          pendingInteraction: undefined,
+          message: data.message || 'Interaction complete',
+        },
+      };
+    }
 
     case 'initialization':
     case 'ontology_init':
@@ -716,10 +897,16 @@ function processEvent(
       const agentResults = level2.agent_results || level1.agent_results || data.agent_results || [];
       const metadata = level2.metadata || level1.metadata || data.metadata || {};
 
-      // 1. 먼저 agent_results에서 answer 추출 시도
-      let cleanAnswer = extractCleanResponse(agentResults);
+      // 0. 병렬 종합(2026-07-09): 종합답은 agent_results 에서 재현 불가한 새 텍스트
+      //    → data.result 직접 사용 (chat_service 와 동일 규칙, 3곳 동기화)
+      const synthesized = !!(metadata?.result_synthesis?.applied);
 
-      // 2. agent_results에서 못 찾으면 result 필드에서 시도
+      // 1. 먼저 agent_results에서 answer 추출 시도
+      // (평가 fallback 이면 다단계여도 전체 표시 — chat_service 와 동일 규칙)
+      const forceFull = !!(metadata?.result_evaluation?.fallback_to_full);
+      let cleanAnswer = synthesized ? '' : extractCleanResponse(agentResults, forceFull);
+
+      // 2. agent_results에서 못 찾으면(또는 종합이면) result 필드에서 시도
       if (!cleanAnswer) {
         const rawResult = level2.result || level1.result || data.result || '';
 
@@ -812,12 +999,24 @@ function processEvent(
                              level1.knowledge_graph_visualization ||
                              data.knowledge_graph_visualization || null;
 
+      // Extract map data (Google Maps markers, routes)
+      const mapData = level2.map_data || level1.map_data || data.map_data || null;
+
+      // Extract chart HTML (시각화 문서 — 본문과 분리, map_data와 동일 패턴)
+      const chartHtml = level2.chart_html || level1.chart_html || data.chart_html || null;
+
+      // Extract artifacts (file downloads, generated files)
+      const artifacts = level2.artifacts || level1.artifacts || data.artifacts || [];
+
       console.log('[Streaming] final_result parsed:', {
         hasAnswer: !!cleanAnswer,
         answerLength: cleanAnswer?.length,
         agentCount: agentResults.length,
         hasKnowledgeGraph: !!knowledgeGraph,
         knowledgeGraphNodes: knowledgeGraph?.nodes?.length || 0,
+        hasMapData: !!mapData,
+        mapMarkerCount: mapData?.markers?.length || 0,
+        artifactCount: artifacts.length,
         preview: cleanAnswer?.substring(0, 100),
       });
 
@@ -840,6 +1039,9 @@ function processEvent(
           })),
           metadata,
           knowledgeGraph,
+          mapData: mapData || undefined,
+          chartHtml: chartHtml || undefined,
+          artifacts: artifacts.length > 0 ? artifacts : undefined,
         },
       };
 

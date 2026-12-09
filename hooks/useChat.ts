@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { startChatStream, StreamingState, StreamMessage, KnowledgeGraphData } from '@/utils/streaming';
+import { startChatStream, StreamingState, StreamMessage, KnowledgeGraphData, Part } from '@/utils/streaming';
 import { Message as ApiMessage } from '@/types';
 
 export interface Message {
@@ -12,6 +12,10 @@ export interface Message {
   agentResults?: any[];
   metadata?: any;
   knowledgeGraph?: KnowledgeGraphData | null;
+  mapData?: any;       // Google Maps 지도 데이터
+  chartHtml?: string;  // 시각화 HTML (본문과 분리 렌더)
+  artifacts?: any[];
+  parts?: Part[];      // 메시지 조각 — 계획·단계·질문·산출물·판정·글 (새로 받은 답에만 있다)
 }
 
 export interface UseChatOptions {
@@ -24,9 +28,11 @@ export interface UseChatReturn {
   isLoading: boolean;
   error: string | null;
   currentSessionId: string | undefined;
-  sendMessage: (query: string) => Promise<void>;
+  sendMessage: (query: string, fileIds?: string[]) => Promise<void>;
   clearMessages: () => void;
   loadMessages: (apiMessages: ApiMessage[]) => void;
+  clearPendingInteraction: () => void;
+  stop: () => void;
 }
 
 export function useChat(
@@ -42,6 +48,9 @@ export function useChat(
 
   // Ref to track if message was already added via onMessage callback
   const messageReceivedRef = useRef(false);
+
+  // 진행 중인 스트림의 중단 손잡이 (없으면 null)
+  const abortRef = useRef<AbortController | null>(null);
 
   // Update currentSessionId when initialSessionId changes
   useEffect(() => {
@@ -79,13 +88,14 @@ export function useChat(
         metadata: msg.extra_data,
         agentResults: agentResults || undefined,
         knowledgeGraph: msg.extra_data?.knowledge_graph || null,
+        artifacts: msg.extra_data?.artifacts || undefined,
       };
     });
     setMessages(convertedMessages);
     setError(null);
   }, []);
 
-  const sendMessage = useCallback(async (query: string) => {
+  const sendMessage = useCallback(async (query: string, fileIds?: string[]) => {
     if (!query.trim() || isLoading) return;
 
     if (!email) {
@@ -106,6 +116,9 @@ export function useChat(
     };
     setMessages((prev) => [...prev, userMessage]);
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       console.log('[useChat] Starting chat stream...', { query, email, sessionId: currentSessionId });
 
@@ -113,6 +126,8 @@ export function useChat(
         query,
         email,
         sessionId: currentSessionId,
+        fileIds,
+        signal: controller.signal,
         onStateChange: (state) => {
           console.log('[useChat] State change:', state.currentStage, state.progress + '%');
           setStreamingState(state);
@@ -136,6 +151,8 @@ export function useChat(
             hasAgentResults: !!message.agentResults?.length,
             hasKnowledgeGraph: !!message.knowledgeGraph,
             knowledgeGraphNodes: message.knowledgeGraph?.nodes?.length || 0,
+            hasMapData: !!message.mapData,
+            mapMarkers: message.mapData?.markers?.length || 0,
             sessionId: message.sessionId,
           });
 
@@ -154,6 +171,10 @@ export function useChat(
             agentResults: message.agentResults,
             metadata: message.metadata,
             knowledgeGraph: message.knowledgeGraph,
+            mapData: message.mapData,
+            chartHtml: message.chartHtml,
+            artifacts: message.artifacts,
+            parts: message.parts,
           };
           setMessages((prev) => {
             console.log('[useChat] Adding assistant message, previous count:', prev.length);
@@ -184,6 +205,10 @@ export function useChat(
           agentResults: result.agentResults,
           metadata: result.metadata,
           knowledgeGraph: result.knowledgeGraph,
+          mapData: result.mapData,
+          chartHtml: result.chartHtml,
+          artifacts: result.artifacts,
+          parts: result.parts,
         };
         setMessages((prev) => [...prev, assistantMessage]);
 
@@ -199,16 +224,27 @@ export function useChat(
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
       setError(errorMessage);
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setIsLoading(false);
       setStreamingState(null);
     }
   }, [isLoading, email, currentSessionId, options]);
+
+  // 생성 중단 — 연결을 끊는다. 이미 받은 메시지는 그대로 남고, 오류로 표시하지 않는다.
+  // 상태 정리(isLoading, streamingState)는 sendMessage 의 finally 가 한다.
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
 
   const clearMessages = useCallback(() => {
     setMessages([]);
     setError(null);
     setStreamingState(null);
     setCurrentSessionId(undefined);
+  }, []);
+
+  const clearPendingInteraction = useCallback(() => {
+    setStreamingState(prev => prev ? { ...prev, pendingInteraction: undefined } : null);
   }, []);
 
   return {
@@ -220,5 +256,7 @@ export function useChat(
     sendMessage,
     clearMessages,
     loadMessages,
+    clearPendingInteraction,
+    stop,
   };
 }
